@@ -51,6 +51,7 @@ const settings: SettingsObject = {
 	// Filter rooms where remote mining is allowed to take place. This needs to be
 	// a function that is passed a room name and returns true for allowed rooms.
 	remoteMineRoomFilter: null,
+	remoteMiningCheckInterval: 50,
 
 	// Power mining:
 	// Enable power mining in general.
