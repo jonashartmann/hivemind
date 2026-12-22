@@ -1,0 +1,12 @@
+# Swarm worker. Install: swarm/install.sh   Instance name = worker id, e.g. builder-1.
+[Unit]
+Description=Hivemind swarm worker %i
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/share/hivemind-swarm/worker %i
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target
