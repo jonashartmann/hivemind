@@ -94,6 +94,20 @@ check_rollback() {
 	done
 }
 
+# Open release-candidate tasks whose merged PR is in commit $1. A task with no merged PR that
+# names it counts as included.
+tasks_in() { # tasks_in <sha> -> lines "N title"
+	local merged
+	merged=$(gh pr list -R "${CODE:-jonashartmann/hivemind}" --state merged --limit 200 --json mergeCommit,body \
+		--jq '.[] | "\(.mergeCommit.oid) \(.body | [scan("hivemind-queue#[0-9]+")] | join(" "))"')
+	gh issue list -R "$QUEUE" --state open --label release-candidate --json number,title --jq '.[] | "\(.number) \(.title)"' |
+	while read -r n title; do
+		local c; c=$(awk -v t="hivemind-queue#$n" '{for (i = 2; i <= NF; i++) if ($i == t) {print $1; exit}}' <<< "$merged")
+		[ -z "$c" ] || git -C "$REPO" merge-base --is-ancestor "$c" "$1" 2>/dev/null || continue
+		echo "$n $title"
+	done
+}
+
 # 3. Release: build validated master, upload to the inactive release branch, ask on the phone.
 check_release() {
 	local sha age cur target code map
@@ -127,7 +141,7 @@ check_release() {
 
 	echo "$sha $target $(date +%s)" > "$STATE/ops/pending"; echo "$sha" > "$STATE/ops/pending-sha"
 	local tasks scenario
-	tasks=$(gh issue list -R "$QUEUE" --state open --label release-candidate --json number,title --jq '.[] | "#\(.number) \(.title)"')
+	tasks=$(tasks_in "$sha" | sed 's/^/#/')
 	scenario=$(grep '^{"ticks"' "$STATE/ops/release-$sha.log" | tail -1)
 	local spawn=""
 	[ -s "$STATE/ops/spawn.json" ] && spawn="\nNo spawn yet. $(spawn_summary 1)"
@@ -185,7 +199,7 @@ check_approval() {
 	echo "$cur" > "$STATE/ops/previous-branch"; echo "$sha" > "$STATE/ops/live-sha"; rm -f "$STATE/ops/pending"
 	mark "Release $sha live on $target" deploy
 	place_spawn
-	for n in $(gh issue list -R "$QUEUE" --state open --label release-candidate --json number --jq '.[].number'); do
+	for n in $(tasks_in "$sha" | cut -d' ' -f1); do
 		gh issue edit "$n" -R "$QUEUE" --remove-label release-candidate --add-label live >/dev/null
 		gh issue close "$n" -R "$QUEUE" -c "Live in release $sha." >/dev/null
 	done
