@@ -51,7 +51,10 @@ export default class RoomIntelProcess extends Process {
 	 */
 	findHostiles() {
 		const cacheDuration = Game.cpu.bucket > 8000 ? 1 : 10;
+		// Ponytail: track cache hit so event-log scan only runs when full scan was skipped
+		let cacheWasHit = true;
 		this.room.memory.enemies = cache.inHeap('enemies:' + this.room.name, cacheDuration, () => {
+			cacheWasHit = false;
 			const parts = {};
 			let lastSeen = this.room.memory.enemies ? this.room.memory.enemies.lastSeen : 0;
 			let expires = null;
@@ -113,13 +116,16 @@ export default class RoomIntelProcess extends Process {
 		});
 
 		// Event-log scan: catches attacks during cache windows at ~zero CPU cost.
-		applyEventLogToEnemies(
-			this.room.memory.enemies,
-			this.room.getEventLog(),
-			id => Game.getObjectById(id as Id<AnyCreep>),
-			username => hivemind.relations.isAlly(username),
-			Game.time,
-		);
+		// Skip when the full scan just ran (cache miss) — fresh data makes it redundant.
+		if (cacheWasHit && this.room.memory.enemies?.safe) {
+			applyEventLogToEnemies(
+				this.room.memory.enemies,
+				this.room.getEventLog(),
+				id => Game.getObjectById(id as Id<AnyCreep>),
+				username => hivemind.relations.isAlly(username),
+				Game.time,
+			);
+		}
 
 		if (this.room.isMine() && !this.room.memory.enemies.safe) {
 			this.room.assertMilitarySituation();
