@@ -39,7 +39,7 @@ if (changed.size === 0) {
 
 let output;
 try {
-	output = execFileSync('npx', ['xo', '--reporter=json', ...changed.keys()], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: {...process.env, NODE_OPTIONS: `--require ${shim}`}});
+	output = execFileSync('npx', ['xo', '--reporter=json', ...changed.keys()], {encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], env:{...process.env, NODE_OPTIONS: `--require ${shim}`}});
 }
 catch (error) {
 	output = error.stdout; // Xo exits non-zero when it finds anything.
