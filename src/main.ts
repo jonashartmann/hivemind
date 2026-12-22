@@ -55,6 +55,7 @@ import cache from 'utils/cache';
 
 // Allow profiling of code.
 import stats from 'utils/stats';
+import exportStats from 'utils/export-stats';
 import * as Profiler from 'utils/Profiler';
 
 declare global {
@@ -260,6 +261,7 @@ class BotKernel {
 		stats.recordStat('cpu_total', time);
 		stats.recordStat('bucket', Game.cpu.bucket);
 		stats.recordStat('creeps', _.size(Game.creeps));
+		exportStats();
 	}
 
 	/**

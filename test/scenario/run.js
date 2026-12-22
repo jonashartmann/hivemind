@@ -41,12 +41,15 @@ process.chdir(__dirname); // mockup keeps its db and logs in ./server
 		const engineErrors = fs.existsSync(procLog) ? fs.readFileSync(procLog, 'utf8').split('\n').filter(l => l.startsWith('Error processing')) : [];
 		const result = {ticks: TICKS, rcl: controller.level, progress: controller.progress, creeps, avgCpu: Number(avgCpu.toFixed(2)), maxCpu: Math.max(...cpu.map(c => c || 0)), bucket, errors: errors.length, engineErrors: engineErrors.length};
 		console.log(JSON.stringify(result));
+		const {stats} = JSON.parse(await bot.memory);
+		if (process.env.VERBOSE) console.log('[stats]', JSON.stringify(stats));
 
 		const fails = [];
 		if (errors.length > 0) fails.push(`${errors.length} errors, first: ${errors[0]}`);
 		if (engineErrors.length > 0) fails.push(`${engineErrors.length} engine errors, first: ${engineErrors[0].slice(0, 300)}`);
 		if (bucket < 1000) fails.push(`CPU bucket drained to ${bucket}`);
 		if (creeps === 0) fails.push('no creeps alive');
+		if (stats?.time !== await server.world.gameTime - 1 || !stats.rooms?.[ROOM]) fails.push(`Memory.stats missing or stale: ${JSON.stringify(stats)?.slice(0, 200)}`);
 		if (TICKS >= 1500 && controller.level < 2) fails.push(`RCL ${controller.level} < 2 after ${TICKS} ticks`);
 		for (const f of fails) console.error('FAIL', f);
 		exitCode = fails.length > 0 ? 1 : 0;

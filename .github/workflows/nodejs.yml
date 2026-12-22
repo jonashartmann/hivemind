@@ -26,3 +26,5 @@ jobs:
       run: npm run build
     - name: Rung 3 - server-mockup scenario
       run: npm ci --prefix test/scenario && npm --prefix test/scenario test
+    - name: Exporter tests
+      run: node --test infra/exporter/

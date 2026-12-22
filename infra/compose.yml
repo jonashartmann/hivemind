@@ -1,0 +1,49 @@
+# Observability stack. Run from this folder:  podman compose up -d
+# The exporter needs SCREEPS_TOKEN in .env:  podman compose --profile live up -d
+name: hivemind
+
+services:
+  prometheus:
+    image: docker.io/prom/prometheus:v3.1.0
+    command: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.retention.time=90d]
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+    restart: unless-stopped
+
+  loki:
+    image: docker.io/grafana/loki:3.3.2
+    volumes:
+      - loki:/loki
+    ports: ["127.0.0.1:3100:3100"]
+    restart: unless-stopped
+
+  grafana:
+    image: docker.io/grafana/grafana:11.4.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin # ponytail: bound to localhost only; add a login if it is ever exposed
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana:/var/lib/grafana
+    ports: ["127.0.0.1:3000:3000"]
+    restart: unless-stopped
+
+  exporter:
+    profiles: [live]
+    image: docker.io/library/node:24-alpine
+    command: [node, /app/exporter.mjs]
+    env_file: .env
+    environment:
+      LOKI_URL: http://loki:3100
+    volumes:
+      - ./exporter:/app:ro
+    restart: unless-stopped
+
+volumes:
+  prometheus:
+  loki:
+  grafana:
