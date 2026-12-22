@@ -35,7 +35,7 @@
 		"typecheck": "tsc --noEmit -p . --skipLibCheck",
 		"lint:changed": "node scripts/lint-changed.mjs",
 		"scenario": "(test -f test/scenario/node_modules/isolated-vm/build/Release/isolated_vm.node || npm --prefix test/scenario ci) && npm --prefix test/scenario test",
-		"validate": "npm run typecheck && npm run lint:changed && node --test 'infra/exporter/*.test.mjs' 'swarm/*.test.mjs' && npm run build && npm run scenario"
+		"validate": "node scripts/validate.mjs"
 	},
 	"devDependencies": {
 		"@babel/core": "^7.15.0",

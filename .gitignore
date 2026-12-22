@@ -8,3 +8,4 @@ screeps.json
 .tscache
 test/scenario/server
 infra/.env
+validate.log
