@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# One swarm worker: wait for an issue with this role's label, claim it, run one fresh
-# Claude Code session on it, release it, repeat. Usage: swarm/worker.sh builder-1
-# Runs as a systemd user unit (swarm/hivemind-worker@.service). DRY_RUN=1 skips Claude.
+# One swarm worker: wait for an issue with this role's label, claim it, work on it, release it,
+# repeat. Usage: swarm/worker.sh builder-1
+# Runs as a systemd user unit (swarm/hivemind-worker@.service). DRY_RUN=1 skips the work.
+# The validator is a plain script (validate_task); it starts a model session only to explain a failure.
 set -uo pipefail
 
 WORKER=$1
@@ -9,21 +10,24 @@ ROLE=${WORKER%-*}
 SWARM=$(dirname "$(readlink -f "$0")")
 REPO=$(dirname "$SWARM")
 QUEUE=${QUEUE:-jonashartmann/hivemind-queue}
+CODE=${CODE:-jonashartmann/hivemind}
 STATE=${STATE:-$HOME/.local/state/hivemind-swarm}
 WT=$STATE/worktrees/$WORKER
 LOKI=${LOKI:-http://127.0.0.1:3100}
 POLL=${POLL:-60}
 
+# Model per role: plans decide everything downstream; mechanical roles get the cheapest model.
 case $ROLE in
-	planner) PICK=goal ;;
-	builder) PICK="ready in-progress" ;; # in-progress without a live lock = abandoned by a crash
-	reviewer) PICK=needs-review ;;
-	validator) PICK=needs-testing ;;
-	operator) PICK=incident ;;
+	planner) PICK=goal; MODEL=claude-opus-5-6 ;;
+	builder) PICK="ready in-progress"; MODEL=claude-sonnet-5-6 ;; # in-progress without a live lock = abandoned by a crash
+	reviewer) PICK=needs-review; MODEL=claude-sonnet-5-6 ;;
+	validator) PICK=needs-testing; MODEL=claude-haiku-5-5 ;;
+	operator) PICK=incident; MODEL=claude-haiku-5-5 ;;
 	*) echo "unknown role: $ROLE" >&2; exit 1 ;;
 esac
+MODEL=${MODEL_OVERRIDE:-$MODEL}
 
-mkdir -p "$STATE/locks" "$STATE/logs"
+mkdir -p "$STATE/locks" "$STATE/logs" "$STATE/validator"
 # shellcheck disable=SC1091
 source "$HOME/.nvm/nvm.sh" >/dev/null && nvm use 24 >/dev/null
 
@@ -62,6 +66,75 @@ prepare_worktree() {
 	[ -d "$WT/node_modules" ] || (cd "$WT" && npm ci --silent)
 }
 
+# One headless Claude Code session. Lean: no claude.ai connectors or MCP servers (--strict-mcp-config);
+# user settings (personal CLAUDE.md, rtk hook) and project settings load; swarm/settings.json adds permissions.
+run_claude() { # run_claude <issue> <agent> <budget-usd> <prompt>
+	(cd "$WT" && \
+		CLAUDE_CODE_ENABLE_TELEMETRY=1 \
+		OTEL_METRICS_EXPORTER=otlp OTEL_LOGS_EXPORTER=otlp \
+		OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
+		OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=http://127.0.0.1:9090/api/v1/otlp/v1/metrics \
+		OTEL_EXPORTER_OTLP_LOGS_ENDPOINT="$LOKI/otlp/v1/logs" \
+		OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=cumulative \
+		OTEL_RESOURCE_ATTRIBUTES="role=$ROLE,worker=$WORKER,issue=$1" \
+		timeout "${TASK_TIMEOUT:-3h}" claude -p "$4" \
+			--agent "$2" --model "$MODEL" --settings "$SWARM/settings.json" \
+			--setting-sources user,project --strict-mcp-config --max-budget-usd "$3")
+}
+
+# Validator: merge master into the task's PR, run validate, compare with the last merged numbers,
+# then merge or send back. A model session only explains failures.
+validate_task() { # validate_task <issue>
+	local n=$1 pr out json base verdict
+	pr=$(gh pr list -R "$CODE" --state open --limit 100 --json number,body \
+		--jq "[.[] | select(.body | test(\"hivemind-queue#$n([^0-9]|\$)\"))][0].number // empty")
+	if [ -z "$pr" ]; then
+		gh issue comment "$n" -R "$QUEUE" -b "Validator: no open PR mentions \`$QUEUE#$n\`. Marked blocked." >/dev/null
+		gh issue edit "$n" -R "$QUEUE" --add-label blocked >/dev/null
+		return 0
+	fi
+	cd "$WT" || return 1
+	gh pr checkout "$pr" -R "$CODE" -f -b "validate-$pr" >/dev/null 2>&1 || return 1
+	if ! git merge -q --no-edit origin/master >/dev/null 2>&1; then
+		git merge --abort
+		gh pr comment "$pr" -R "$CODE" -b "Conflicts with master; please rebase." >/dev/null
+		gh issue comment "$n" -R "$QUEUE" -b "Validator: PR #$pr conflicts with master. Back to ready." >/dev/null
+		gh issue edit "$n" -R "$QUEUE" --remove-label needs-testing --add-label ready >/dev/null
+		return 0
+	fi
+	[ -d node_modules ] || npm ci --silent
+	out=$(npm run --silent validate 2>&1); local rc=$?
+	json=$(grep '^{"ticks"' <<< "$out" | tail -1)
+	base=$(cat "$STATE/validator/baseline.json" 2>/dev/null || echo '{"rcl":2,"creeps":16,"avgCpu":14}')
+	if [ "$rc" -ne 0 ] || [ -z "$json" ]; then
+		verdict="validate failed"
+	else
+		verdict=$(jq -rn --argjson r "$json" --argjson b "$base" \
+			'[if $r.avgCpu > $b.avgCpu * 1.15 then "avgCpu \($r.avgCpu) > \($b.avgCpu) + 15%" else empty end,
+			  if $r.creeps < $b.creeps then "creeps \($r.creeps) < \($b.creeps)" else empty end,
+			  if $r.rcl < $b.rcl then "RCL \($r.rcl) < \($b.rcl)" else empty end] | join(", ")')
+	fi
+
+	if [ -z "$verdict" ]; then
+		if gh pr merge "$pr" -R "$CODE" --squash --delete-branch >/dev/null 2>&1; then
+			echo "$json" > "$STATE/validator/baseline.json"
+			gh issue edit "$n" -R "$QUEUE" --remove-label needs-testing --add-label release-candidate >/dev/null
+			gh issue comment "$n" -R "$QUEUE" -b "Validator: merged PR #$pr. Scenario: \`$json\` (baseline \`$base\`)." >/dev/null
+		else
+			gh issue comment "$n" -R "$QUEUE" -b "Validator: checks passed but merging PR #$pr failed. Marked blocked." >/dev/null
+			gh issue edit "$n" -R "$QUEUE" --add-label blocked >/dev/null
+		fi
+		return 0
+	fi
+
+	# Red: explain first (so the builder sees it), then send the task back.
+	printf '%s\n' "$out" > "$STATE/validator/last-$n.txt"
+	gh pr comment "$pr" -R "$CODE" -b "Validation: $verdict. Scenario: \`${json:-none}\` (baseline \`$base\`)." >/dev/null
+	run_claude "$n" validator 1 "Issue #$n in $QUEUE, PR #$pr in $CODE (checked out here, merged with master) failed validation: $verdict. The validate summary is in $STATE/validator/last-$n.txt and the full output in validate.log. Explain the cause and the fix in one short comment on the issue, as your role instructions say." >/dev/null 2>&1
+	gh issue edit "$n" -R "$QUEUE" --remove-label needs-testing --add-label ready >/dev/null
+}
+
+STARTED_AS=$(stat -c %Y "$(readlink -f "$0")")
 trap 'event stopped' EXIT
 event started
 while true; do
@@ -87,18 +160,13 @@ while true; do
 		echo "dry run: would work on #$n" > "$log"; sleep 5; rc=${DRY_RUN_RC:-0}
 	else
 		prepare_worktree >"$log" 2>&1
-		(cd "$WT" && \
-			CLAUDE_CODE_ENABLE_TELEMETRY=1 \
-			OTEL_METRICS_EXPORTER=otlp OTEL_LOGS_EXPORTER=otlp \
-			OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
-			OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=http://127.0.0.1:9090/api/v1/otlp/v1/metrics \
-			OTEL_EXPORTER_OTLP_LOGS_ENDPOINT="$LOKI/otlp/v1/logs" \
-			OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=cumulative \
-			OTEL_RESOURCE_ATTRIBUTES="role=$ROLE,worker=$WORKER,issue=$n" \
-			timeout "${TASK_TIMEOUT:-3h}" claude -p \
+		if [ "$ROLE" = validator ]; then
+			(validate_task "$n") >>"$log" 2>&1
+		else
+			run_claude "$n" "$ROLE" "${BUDGET_USD:-10}" \
 				"You are swarm worker $WORKER. Your task is issue #$n in $QUEUE. Your working copy is $WT. Follow your role instructions and swarm/PROTOCOL.md." \
-				--agent "$ROLE" --settings "$SWARM/settings.json" --max-budget-usd "${BUDGET_USD:-10}" \
-				>>"$log" 2>&1)
+				>>"$log" 2>&1
+		fi
 		rc=$?
 	fi
 
@@ -113,4 +181,7 @@ while true; do
 		gh issue comment "$n" -R "$QUEUE" -b "$msg" >/dev/null
 	fi
 	release "$n"
+
+	# Pick up a changed worker.sh between tasks: systemd restarts the unit with the new file.
+	[ "$(stat -c %Y "$(readlink -f "$0")")" != "$STARTED_AS" ] && [ -n "${INVOCATION_ID:-}" ] && { event restarting; exit 0; }
 done

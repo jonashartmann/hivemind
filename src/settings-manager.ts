@@ -5,6 +5,7 @@ declare global {
 	type SettingsObject = {
 		allowBuyingEnergy: boolean;
 		allowBuyingPixels: boolean;
+		allowRaiding: boolean;
 		allowSellingOps: boolean;
 		allowSellingPower: boolean;
 		automaticallyUpgradePowerCreeps: boolean;

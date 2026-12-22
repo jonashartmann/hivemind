@@ -19,7 +19,7 @@ Every swarm worker reads this first. The worker script has already claimed your 
 | `ready` | Task ready to build (or rework) | Planner, Operator, Reviewer, Validator | Builder |
 | `in-progress` | Being built | Builder | nobody |
 | `needs-review` | PR open | Builder | Reviewer |
-| `needs-testing` | Review passed | Reviewer | Validator |
+| `needs-testing` | Review passed | Reviewer | Validator (a script; a model only explains failures) |
 | `release-candidate` | Merged to master | Validator | ops loop (asks the human) |
 | `live` | Deployed | ops loop | nobody |
 | `incident` | Something broke | alerts, anyone | Operator |
@@ -31,9 +31,11 @@ When you hand off, remove your pickup label and add the next one in a single
 
 ## Rules
 
-- Validate with `npm run validate` (typecheck, lint on changed lines, exporter tests,
-  build, 1,500-tick scenario under 20 CPU, about 10 minutes). Paste its last JSON line
-  in your issue comment.
+- Validate with `npm run validate` (typecheck, lint on changed lines, unit tests, build,
+  1,500-tick scenario under 20 CPU, about 10 minutes). It prints one line per step and the
+  scenario JSON; read `validate.log` only when a step fails. Paste the JSON line in your comment.
+- `CLAUDE.md` at the repo root maps the code: read it before searching.
+- Builders: put `Task: jonashartmann/hivemind-queue#N` in the PR body; the validator finds the PR by it.
 - The public repo is public: PR titles and bodies describe the code change only. Refer to
   the task as `jonashartmann/hivemind-queue#N`; do not copy strategy, plans or weaknesses
   from the private issue into the PR.

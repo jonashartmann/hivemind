@@ -184,7 +184,15 @@ export default class RoomDefense {
 	 *   4: Enemies are strong or numerous, and we need help from outside.
 	 */
 	getEnemyStrength(): EnemyStrength {
-		return cache.inHeap('getEnemyStrength:' + this.roomName, 5, () => {
+		// Drop TTL to 1 on attack events so towers fire within 1 tick.
+		// ponytail: 1-tick cache prevents 30+ getEventLog() calls per tick when getEnemyStrength() is called from multiple sites.
+		const hasAttackEvent = cache.inHeap('hasAttackEvent:' + this.roomName, 1, () =>
+			this.room.getEventLog().some(
+				event => event.event === EVENT_ATTACK || event.event === EVENT_ATTACK_CONTROLLER,
+			),
+		);
+		const ttl = hasAttackEvent ? 1 : 5;
+		return cache.inHeap('getEnemyStrength:' + this.roomName, ttl, () => {
 			const towerStrength = TOWER_POWER_ATTACK * (this.room.myStructuresByType[STRUCTURE_TOWER] || []).length / 2;
 
 			// Active defense is calculated as having 2 creeps
