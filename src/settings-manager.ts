@@ -66,6 +66,7 @@ declare global {
 		rampartWhitelistedUsers: string[];
 		recordRoomStats: boolean;
 		remoteMineRoomFilter?: (roomName: string) => boolean;
+		remoteMiningCheckInterval: number;
 		roomIntelCacheDuration: number;
 		roomScoutInterval: number;
 		scoutProcessInterval: number;
