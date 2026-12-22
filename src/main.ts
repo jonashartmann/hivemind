@@ -161,7 +161,7 @@ class BotKernel {
 
 		if (shardHasRooms) {
 			hivemind.runProcess('strategy.remote_mining', RemoteMiningProcess, {
-				interval: _.size(Game.myRooms) === 1 ? 20 : 100,
+				interval: hivemind.settings.get('remoteMiningCheckInterval'),
 			});
 
 			hivemind.runProcess('player-intel', PlayerIntelProcess, {

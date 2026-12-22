@@ -9,10 +9,16 @@ const CPU_LIMIT = 20; // shard3 cap
 const ROOM = 'W0N1';
 process.chdir(__dirname); // mockup keeps its db and logs in ./server
 
+// ponytail: pick a free port so parallel workers don't collide on 21025
+const getFreePort = () => new Promise(resolve => {
+	const srv = require('net').createServer();
+	srv.listen(0, () => { const p = srv.address().port; srv.close(() => resolve(p)); });
+});
+
 (async () => {
 	const code = fs.readFileSync(path.join(__dirname, '../../dist/main.js'), 'utf8');
 	fs.rmSync(path.join(__dirname, 'server'), {recursive: true, force: true}); // fresh logs and db each run
-	const server = new ScreepsServer();
+	const server = new ScreepsServer({port: await getFreePort()});
 	const errors = [];
 	const cpu = [];
 	let exitCode = 1;
