@@ -176,6 +176,10 @@ const settings: SettingsObject = {
 	allowSellingPower: true,
 	allowSellingOps: true,
 
+	// Raiding:
+	// Enable raiding weak player rooms.
+	allowRaiding: false,
+
 	// Script hooks:
 	onGlobalReset: null,
 	onTick: null,
