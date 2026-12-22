@@ -1,0 +1,17 @@
+{
+  "name": "hivemind-scenario",
+  "private": true,
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22.9"
+  },
+  "scripts": {
+    "test": "node run.js"
+  },
+  "dependencies": {
+    "screeps-server-mockup": "1.5.1"
+  },
+  "overrides": {
+    "@screeps/engine": "4.3.4"
+  }
+}

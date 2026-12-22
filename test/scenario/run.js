@@ -1,0 +1,61 @@
+// Rung 3: run the built bot (dist/main.js) in a real Screeps engine for N ticks and assert basic health.
+// Usage: TICKS=1500 node run.js   (build first: npm run build in the repo root)
+const fs = require('fs');
+const path = require('path');
+const {ScreepsServer} = require('screeps-server-mockup');
+
+const TICKS = Number(process.env.TICKS || 1500);
+const CPU_LIMIT = 20; // shard3 cap
+const ROOM = 'W0N1';
+process.chdir(__dirname); // mockup keeps its db and logs in ./server
+
+(async () => {
+	const code = fs.readFileSync(path.join(__dirname, '../../dist/main.js'), 'utf8');
+	fs.rmSync(path.join(__dirname, 'server'), {recursive: true, force: true}); // fresh logs and db each run
+	const server = new ScreepsServer();
+	const errors = [];
+	const cpu = [];
+	let exitCode = 1;
+	try {
+		await server.world.stubWorld();
+		const bot = await server.world.addBot({username: 'hivemind', room: ROOM, x: 21, y: 18, cpu: CPU_LIMIT, modules: {main: code}}); // 21,18 is open; the README's 15,15 is walled in
+		bot.on('console', logs => {
+			for (const line of logs) {
+				if (process.env.VERBOSE) console.log('[bot]', String(line).slice(0, 200));
+				if (/error|exception|\bat .+:\d+/i.test(String(line))) errors.push(String(line).slice(0, 300));
+			}
+		});
+		await server.start();
+		for (let i = 0; i < TICKS; i++) {
+			await server.tick();
+			cpu.push(await bot.lastUsedCpu);
+		}
+
+		const objects = await server.world.roomObjects(ROOM);
+		const controller = objects.find(o => o.type === 'controller');
+		const creeps = objects.filter(o => o.type === 'creep').length;
+		const avgCpu = cpu.reduce((a, b) => a + (b || 0), 0) / cpu.length;
+		const bucket = await bot.cpuAvailable;
+		// Engine errors land in the processor log, not the bot console (e.g. version mismatches drop all intents).
+		const procLog = path.join(__dirname, 'server/logs/engine_processor.log');
+		const engineErrors = fs.existsSync(procLog) ? fs.readFileSync(procLog, 'utf8').split('\n').filter(l => l.startsWith('Error processing')) : [];
+		const result = {ticks: TICKS, rcl: controller.level, progress: controller.progress, creeps, avgCpu: Number(avgCpu.toFixed(2)), maxCpu: Math.max(...cpu.map(c => c || 0)), bucket, errors: errors.length, engineErrors: engineErrors.length};
+		console.log(JSON.stringify(result));
+
+		const fails = [];
+		if (errors.length > 0) fails.push(`${errors.length} errors, first: ${errors[0]}`);
+		if (engineErrors.length > 0) fails.push(`${engineErrors.length} engine errors, first: ${engineErrors[0].slice(0, 300)}`);
+		if (bucket < 1000) fails.push(`CPU bucket drained to ${bucket}`);
+		if (creeps === 0) fails.push('no creeps alive');
+		if (TICKS >= 1500 && controller.level < 2) fails.push(`RCL ${controller.level} < 2 after ${TICKS} ticks`);
+		for (const f of fails) console.error('FAIL', f);
+		exitCode = fails.length > 0 ? 1 : 0;
+	}
+	catch (error) {
+		console.error(error);
+	}
+	finally {
+		server.stop();
+		process.exit(exitCode); // ponytail: mockup storage has no clean shutdown
+	}
+})();

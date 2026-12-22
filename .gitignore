@@ -7,3 +7,4 @@ gruntfile.js
 screeps.json
 .nyc_output
 .tscache
+test/scenario/server
