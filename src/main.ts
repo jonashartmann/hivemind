@@ -37,6 +37,7 @@ import ManagePowerCreepsProcess from 'process/power-creeps/manage';
 import MapVisualsProcess from 'process/map-visuals';
 import PlayerIntelProcess from 'process/player-intel';
 import PowerMiningProcess from 'process/strategy/power';
+import RaidProcess from 'process/strategy/raid';
 import ReclaimProcess from 'process/strategy/reclaim';
 import RemoteMiningProcess from 'process/strategy/mining';
 import ReportProcess from 'process/report';
@@ -186,6 +187,11 @@ class BotKernel {
 			});
 
 			hivemind.runProcess('strategy.reclaim', ReclaimProcess, {
+				interval: 100,
+				priority: PROCESS_PRIORITY_LOW,
+			});
+
+			hivemind.runProcess('strategy.raid', RaidProcess, {
 				interval: 100,
 				priority: PROCESS_PRIORITY_LOW,
 			});
