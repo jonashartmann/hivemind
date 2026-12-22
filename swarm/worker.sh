@@ -65,9 +65,10 @@ prepare_worktree() {
 trap 'event stopped' EXIT
 event started
 while true; do
-	# Oldest open issue with our label that nobody holds or that waits for a human.
+	# Oldest open issue with our label that does not wait for a human. The local lock decides who
+	# holds it: a `claimed` label left by a crashed worker (power loss) does not block it.
 	issues=$(gh issue list -R "$QUEUE" --state open --label "$PICK" --limit 100 --json number,labels \
-		--jq '[.[] | select(all(.labels[]; .name != "claimed" and .name != "blocked")) | .number] | sort')
+		--jq '[.[] | select(all(.labels[]; .name != "blocked")) | .number] | sort')
 	depth=$(jq length <<< "${issues:-[]}")
 	event poll "" "\"label\":\"$PICK\",\"queue\":$depth"
 
