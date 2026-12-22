@@ -15,7 +15,7 @@ test('stays safe when event log is empty', () => {
 });
 
 test('marks unsafe when EVENT_ATTACK from hostile creep', () => {
-	const hostileCreep = {my: false, owner: {username: 'Enemy'}};
+	const hostileCreep = {body: [], my: false, owner: {username: 'Enemy'}};
 	const eventLog = [{event: 1, objectId: 'creep1', data: {targetId: 'x', damage: 100, attackType: 1}}];
 	const enemies = makeEnemies();
 	applyEventLogToEnemies(enemies, eventLog, id => id === 'creep1' ? hostileCreep : null, () => false, NOW);
@@ -24,7 +24,7 @@ test('marks unsafe when EVENT_ATTACK from hostile creep', () => {
 });
 
 test('marks unsafe when EVENT_ATTACK_CONTROLLER from hostile', () => {
-	const hostileCreep = {my: false, owner: {username: 'Enemy'}};
+	const hostileCreep = {body: [], my: false, owner: {username: 'Enemy'}};
 	const eventLog = [{event: 3, objectId: 'creep2', data: null}];
 	const enemies = makeEnemies();
 	applyEventLogToEnemies(enemies, eventLog, id => id === 'creep2' ? hostileCreep : null, () => false, NOW);
@@ -32,10 +32,26 @@ test('marks unsafe when EVENT_ATTACK_CONTROLLER from hostile', () => {
 });
 
 test('ignores EVENT_ATTACK from allied creep', () => {
-	const allyCreep = {my: false, owner: {username: 'Ally'}};
+	const allyCreep = {body: [], my: false, owner: {username: 'Ally'}};
 	const eventLog = [{event: 1, objectId: 'creep3', data: {targetId: 'x', damage: 10, attackType: 1}}];
 	const enemies = makeEnemies();
 	applyEventLogToEnemies(enemies, eventLog, id => id === 'creep3' ? allyCreep : null, username => username === 'Ally', NOW);
+	assert.equal(enemies.safe, true);
+});
+
+test('ignores EVENT_ATTACK from Source Keeper', () => {
+	const keeper = {body: [], my: false, owner: {username: 'Source Keeper'}};
+	const eventLog = [{event: 1, objectId: 'sk', data: {targetId: 'x', damage: 10, attackType: 1}}];
+	const enemies = makeEnemies();
+	applyEventLogToEnemies(enemies, eventLog, () => keeper, () => false, NOW);
+	assert.equal(enemies.safe, true);
+});
+
+test('ignores EVENT_ATTACK from hostile tower', () => {
+	const tower = {my: false, owner: {username: 'Enemy'}};
+	const eventLog = [{event: 1, objectId: 'tower', data: {targetId: 'x', damage: 600, attackType: 2}}];
+	const enemies = makeEnemies();
+	applyEventLogToEnemies(enemies, eventLog, () => tower, () => false, NOW);
 	assert.equal(enemies.safe, true);
 });
 

@@ -19,8 +19,11 @@ export function applyEventLogToEnemies(enemies, eventLog, getObjectById, isAlly,
 	for (const event of eventLog) {
 		if (event.event !== EVENT_ATTACK && event.event !== EVENT_ATTACK_CONTROLLER) continue;
 		const creep = getObjectById(event.objectId);
-		if (!creep) continue;
+		// Towers and other structures have no body; only creeps count.
+		if (!creep?.body) continue;
 		if (creep.my) continue;
+		// Source Keepers are expected in their rooms, don't flag them here.
+		if (creep.owner?.username === 'Source Keeper') continue;
 		if (creep.owner && isAlly(creep.owner.username)) continue;
 		enemies.safe = false;
 		enemies.expires = now + 10;
