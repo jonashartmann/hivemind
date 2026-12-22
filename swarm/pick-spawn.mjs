@@ -16,21 +16,89 @@ export function hasController(name) {
 	return x !== 0 && y !== 0 && !(x >= 4 && x <= 6 && y >= 4 && y <= 6);
 }
 
-// Best tile: itself and all 8 neighbours walkable, 4+ tiles from the edge, 3+ from every source and
-// the controller, and the smallest sum of distances to them.
-export function pickTile(terrain, targets) {
-	const wall = (x, y) => terrain[(y * 50) + x] === '1' || terrain[(y * 50) + x] === '3';
-	let best = null;
-	for (let y = 4; y <= 45; y++) {
-		for (let x = 4; x <= 45; x++) {
-			let open = true;
-			for (let dy = -1; dy <= 1 && open; dy++) for (let dx = -1; dx <= 1 && open; dx++) open = !wall(x + dx, y + dy);
-			if (!open) continue;
-			const d = targets.map(t => Math.max(Math.abs(t.x - x), Math.abs(t.y - y)));
-			if (Math.min(...d) < 3) continue;
-			const cost = d.reduce((a, b) => a + b, 0);
-			if (!best || cost < best.cost) best = {x, y, cost};
+const isWall = (terrain, x, y) => terrain[(y * 50) + x] === '1' || terrain[(y * 50) + x] === '3';
+const around = (x, y) => [-1, 0, 1].flatMap(dx => [-1, 0, 1].map(dy => [x + dx, y + dy])).filter(([ax, ay]) => (ax !== x || ay !== y) && ax >= 0 && ay >= 0 && ax < 50 && ay < 50);
+
+// Hivemind's distance matrices (room/planner/matrix-generator.ts): walls 255, seeds 1, then +1 per step.
+function distanceMatrix(terrain, isSeed) {
+	const m = new Array(2500).fill(0);
+	let frontier = [];
+	for (let y = 0; y < 50; y++) for (let x = 0; x < 50; x++) {
+		if (isWall(terrain, x, y)) m[(y * 50) + x] = 255;
+		else if (isSeed(x, y)) {
+			m[(y * 50) + x] = 1;
+			frontier.push([x, y]);
 		}
+	}
+
+	for (let d = 2; frontier.length > 0; d++) {
+		const next = [];
+		for (const [x, y] of frontier) for (const [ax, ay] of around(x, y)) if (m[(ay * 50) + ax] === 0) {
+			m[(ay * 50) + ax] = d;
+			next.push([ax, ay]);
+		}
+
+		frontier = next;
+	}
+
+	return m;
+}
+
+// Hivemind's exit centres (utils/room-info.ts): middle of each run of open edge tiles.
+export function exitCenters(terrain) {
+	const centers = [];
+	for (const side of [i => [0, i], i => [49, i], i => [i, 0], i => [i, 49]]) {
+		let start = null;
+		let previous = null;
+		for (let i = 1; i < 49; i++) {
+			const pos = side(i);
+			if (isWall(terrain, ...pos)) continue;
+			start ||= pos;
+			if (previous && Math.max(Math.abs(pos[0] - previous[0]), Math.abs(pos[1] - previous[1])) > 1) {
+				centers.push({x: Math.ceil((previous[0] + start[0]) / 2), y: Math.ceil((previous[1] + start[1]) / 2)});
+				start = pos;
+			}
+
+			previous = pos;
+		}
+
+		if (start) centers.push({x: Math.ceil((previous[0] + start[0]) / 2), y: Math.ceil((previous[1] + start[1]) / 2)});
+	}
+
+	return centers;
+}
+
+// Hivemind's room centre (room/planner/variation-generator.ts chooseCorePosition): the open tile 3+
+// from walls and 9+ from exits that is closest to the average of controller, exits, minerals, sources.
+export function roomCenter(terrain, {controller, sources, minerals}) {
+	const wall = distanceMatrix(terrain, (x, y) => around(x, y).some(([ax, ay]) => isWall(terrain, ax, ay)));
+	const exit = distanceMatrix(terrain, (x, y) => x === 0 || y === 0 || x === 49 || y === 49);
+	const points = [controller, ...exitCenters(terrain), ...minerals, ...sources];
+	const cx = Math.floor(points.reduce((a, p) => a + p.x, 0) / points.length);
+	const cy = Math.floor(points.reduce((a, p) => a + p.y, 0) / points.length);
+	let best = null;
+	for (let x = 0; x < 50; x++) for (let y = 0; y < 50; y++) {
+		const w = wall[(y * 50) + x];
+		if (isWall(terrain, x, y) || w < 3 || w >= 255 || exit[(y * 50) + x] <= 8) continue;
+		const range = Math.max(Math.abs(x - cx), Math.abs(y - cy));
+		if (!best || range < best.range) best = {x, y, range};
+	}
+
+	return best && {x: best.x, y: best.y};
+}
+
+// Spawn tile: 3 from Hivemind's room centre (outside the core, where its first bay goes), with all
+// 8 neighbours open, nearest to the sources and controller.
+export function pickTile(terrain, objects) {
+	const center = roomCenter(terrain, objects);
+	if (!center) return null;
+	const targets = [objects.controller, ...objects.sources];
+	let best = null;
+	for (let x = center.x - 3; x <= center.x + 3; x++) for (let y = center.y - 3; y <= center.y + 3; y++) {
+		if (Math.max(Math.abs(x - center.x), Math.abs(y - center.y)) !== 3 || x < 2 || y < 2 || x > 47 || y > 47) continue;
+		if ([[x, y], ...around(x, y)].some(([ax, ay]) => isWall(terrain, ax, ay))) continue;
+		const cost = targets.reduce((a, t) => a + Math.max(Math.abs(t.x - x), Math.abs(t.y - y)), 0);
+		if (!best || cost < best.cost) best = {x, y, cost, center};
 	}
 
 	return best;
@@ -84,7 +152,7 @@ async function main() {
 		if (!controller || sources.length < (cand.zone ? 1 : 2)) continue; // one source is acceptable inside a protected zone
 		const terrain = (await api(`game/room-terrain?room=${cand.room}&shard=${shard}&encoded=1`)).terrain[0].terrain;
 		const swamp = Math.round([...terrain].filter(t => t === '2').length / 25);
-		const tile = pickTile(terrain, [...sources, controller]);
+		const tile = pickTile(terrain, {controller, sources, minerals: objects.filter(o => o.type === 'mineral')});
 		if (tile) choices.push({...cand, x: tile.x, y: tile.y, sources: sources.length, swamp, score: cand.rank - swamp - (sources.length < 2 ? 30 : 0)});
 	}
 
