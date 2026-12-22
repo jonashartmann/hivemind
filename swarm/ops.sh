@@ -130,22 +130,37 @@ check_release() {
 	tasks=$(gh issue list -R "$QUEUE" --state open --label release-candidate --json number,title --jq '.[] | "#\(.number) \(.title)"')
 	scenario=$(grep '^{"ticks"' "$STATE/ops/release-$sha.log" | tail -1)
 	local spawn=""
-	rm -f "$STATE/ops/spawn.json"
-	if [ "$(api GET user/world-status | jq -r .status)" = empty ]; then # no spawn yet: choose where the first one goes
-		if SCREEPS_TOKEN=$TOKEN SCREEPS_HOST=$HOST SCREEPS_SHARD=$SHARD node "$SWARM/pick-spawn.mjs" > "$STATE/ops/spawn.json" 2> "$STATE/ops/spawn.err"; then
-			spawn=$(jq -r '"\nFirst spawn: " + ([.[] | "\(.room) at \(.x),\(.y) (\(["open map","respawn zone","novice zone"][.zone]), \(.swamp)% swamp, nearest player \(.playerDistance) rooms)"] | join(", else "))' "$STATE/ops/spawn.json")
-		else
-			rm -f "$STATE/ops/spawn.json"; spawn="\nNo spawn room yet ($(head -c 120 "$STATE/ops/spawn.err")). Retried when you tap Deploy."
-		fi
-	fi
+	[ -s "$STATE/ops/spawn.json" ] && spawn="\nNo spawn yet. $(spawn_summary 1)"
 	push "Release $sha ready" "$(printf 'Uploaded to %s (not live).\n%s\nScenario: %s%b' "$target" "$tasks" "$scenario" "$spawn")" \
 		-H "Actions: http, Deploy $sha, $NTFY/$APPROVE, method=POST, body=deploy $sha, clear=true" -H 'Tags: package'
+}
+
+scan_spawn() { # read-only whole-shard scan, about 24 map-stats calls (limit is about 60 per hour)
+	touch "$STATE/ops/spawn.scan"
+	SCREEPS_TOKEN=$TOKEN SCREEPS_HOST=$HOST SCREEPS_SHARD=$SHARD node "$SWARM/pick-spawn.mjs" > "$STATE/ops/spawn.new" 2> "$STATE/ops/spawn.err" &&
+		mv "$STATE/ops/spawn.new" "$STATE/ops/spawn.json"
+}
+spawn_summary() { # spawn_summary <how many choices>
+	jq -r --argjson n "$1" '([.choices[:$n][] | "\(.room) at \(.x),\(.y): \(["open map","respawn zone","novice zone"][.zone]), \(.sources) sources, \(.swamp)% swamp, \(.freeNearby) free rooms within 3, nearest player \(.playerDistance) rooms (RCL \(.neighbourRcl))"] | join("\n"))
+		+ ([.upcoming[] | "\nZone opening \(.opens) UTC: \(.type), \(.rooms) rooms around \(.room)"] | join(""))' "$STATE/ops/spawn.json"
+}
+
+# While the account has no spawn, rescan hourly and push the shortlist when the best room changes.
+track_spawn() {
+	[ -n "$TOKEN" ] || return 0
+	[ -z "$(find "$STATE/ops/spawn.scan" -mmin -60 2>/dev/null)" ] || return 0
+	if [ "$(api GET user/world-status | jq -r .status)" != empty ]; then rm -f "$STATE/ops/spawn.json" "$STATE/ops/spawn.top"; touch "$STATE/ops/spawn.scan"; return 0; fi
+	scan_spawn || { log "spawn scan failed: $(head -c 120 "$STATE/ops/spawn.err")"; return 0; }
+	local top; top=$(jq -r '.choices[0].room' "$STATE/ops/spawn.json")
+	[ "$top" = "$(cat "$STATE/ops/spawn.top" 2>/dev/null)" ] && return 0
+	echo "$top" > "$STATE/ops/spawn.top"
+	push "Spawn room shortlist" "$(spawn_summary 3)" -H 'Tags: world_map'
 }
 
 # First spawn, when the account has none: try the picked rooms in order (pick again if none were picked).
 place_spawn() {
 	[ "$(api GET user/world-status | jq -r .status)" = empty ] || { rm -f "$STATE/ops/spawn.json"; return 0; }
-	[ -s "$STATE/ops/spawn.json" ] || SCREEPS_TOKEN=$TOKEN SCREEPS_HOST=$HOST SCREEPS_SHARD=$SHARD node "$SWARM/pick-spawn.mjs" > "$STATE/ops/spawn.json" 2> "$STATE/ops/spawn.err"
+	[ -s "$STATE/ops/spawn.json" ] || scan_spawn
 	local r x y
 	while read -r r x y; do
 		if api POST game/place-spawn "$(jq -nc --arg r "$r" --argjson x "$x" --argjson y "$y" --arg s "$SHARD" '{room:$r,x:$x,y:$y,name:"Spawn1",shard:$s}')" >/dev/null; then
@@ -153,8 +168,7 @@ place_spawn() {
 			push "Spawn placed" "$r at $x,$y on $SHARD." -H 'Tags: house'; return 0
 		fi
 		log "place-spawn refused: $r $x,$y"
-	done < <(jq -r '.[] | "\(.room) \(.x) \(.y)"' "$STATE/ops/spawn.json" 2>/dev/null)
-	rm -f "$STATE/ops/spawn.json"
+	done < <(jq -r '.choices[:3][] | "\(.room) \(.x) \(.y)"' "$STATE/ops/spawn.json" 2>/dev/null)
 	push "Spawn placement FAILED" "No room could be used ($(head -c 120 "$STATE/ops/spawn.err" 2>/dev/null)). The code is live; place the spawn in the game." -H 'Priority: high'
 }
 
@@ -180,7 +194,7 @@ check_approval() {
 
 if [ "${1:-}" = rollback ]; then rollback "Manual rollback"; exit; fi
 while true; do
-	check_alerts; check_rollback; check_release; check_approval
+	check_alerts; check_rollback; check_release; check_approval; track_spawn
 	[ -n "${ONCE:-}" ] && break
 	sleep "${POLL:-60}"
 done

@@ -1,6 +1,6 @@
 // Picks the first spawn's room and tile on the live server. Read-only: it never places anything.
-// Called by ops.sh with SCREEPS_TOKEN in its environment. Prints up to 3 choices, best first:
-// [{room,x,y,zone,swamp,playerDistance}]. Scans the whole shard (about 24 map-stats calls).
+// Called by ops.sh with SCREEPS_TOKEN in its environment. Prints {choices: up to 5, best first,
+// upcoming: zones that open later}. Scans the whole shard (about 24 map-stats calls).
 export function parseRoom(name) {
 	const [, we, x, ns, y] = /^([WE])(\d+)([NS])(\d+)$/.exec(name);
 	return {x: we === 'W' ? -Number(x) - 1 : Number(x), y: ns === 'N' ? -Number(y) - 1 : Number(y)};
@@ -59,28 +59,49 @@ async function main() {
 	// Novice zones (walled, new players only) are safest, then respawn zones, then anything free.
 	const now = Date.now();
 	const zone = r => stats[r]?.novice > now ? 2 : (stats[r]?.respawnArea > now ? 1 : 0);
-	const owned = rooms.filter(r => stats[r]?.own).map(parseRoom);
+	const owned = rooms.filter(r => stats[r]?.own).map(r => ({...parseRoom(r), level: stats[r].own.level}));
 	const free = rooms.filter(r => stats[r]?.status === 'normal' && !stats[r].own && !(stats[r].openTime > now));
+	const freeSet = new Set(free);
 	const candidates = free.map(r => {
 		const p = parseRoom(r);
-		const playerDistance = Math.min(6, ...owned.map(o => Math.max(Math.abs(o.x - p.x), Math.abs(o.y - p.y))));
-		return {room: r, zone: zone(r), playerDistance};
-	}).sort((a, b) => (b.zone - a.zone) || (b.playerDistance - a.playerDistance)).slice(0, 15);
+		let nearest = {d: 99, level: 0};
+		for (const o of owned) {
+			const d = Math.max(Math.abs(o.x - p.x), Math.abs(o.y - p.y));
+			if (d < nearest.d || (d === nearest.d && o.level > nearest.level)) nearest = {d, level: o.level};
+		}
+
+		let freeNearby = 0; // room to expand into (GCL allows more rooms)
+		for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) if ((dx || dy) && freeSet.has(roomName({x: p.x + dx, y: p.y + dy}))) freeNearby++;
+		const rank = (zone(r) * 100) + (Math.min(nearest.d, 4) * 10) + (Math.min(freeNearby, 8) * 3);
+		return {room: r, zone: zone(r), playerDistance: Math.min(nearest.d, 6), neighbourRcl: nearest.level, freeNearby, rank};
+	}).sort((a, b) => b.rank - a.rank).slice(0, 20);
 
 	const choices = [];
 	for (const cand of candidates) {
 		const {objects} = await api(`game/room-objects?room=${cand.room}&shard=${shard}`);
 		const sources = objects.filter(o => o.type === 'source');
 		const controller = objects.find(o => o.type === 'controller');
-		if (sources.length < 2 || !controller) continue;
+		if (!controller || sources.length < (cand.zone ? 1 : 2)) continue; // one source is acceptable inside a protected zone
 		const terrain = (await api(`game/room-terrain?room=${cand.room}&shard=${shard}&encoded=1`)).terrain[0].terrain;
 		const swamp = Math.round([...terrain].filter(t => t === '2').length / 25);
 		const tile = pickTile(terrain, [...sources, controller]);
-		if (tile) choices.push({...cand, x: tile.x, y: tile.y, swamp, score: (cand.zone * 100) + (Math.min(cand.playerDistance, 4) * 10) - swamp});
+		if (tile) choices.push({...cand, x: tile.x, y: tile.y, sources: sources.length, swamp, score: cand.rank - swamp - (sources.length < 2 ? 30 : 0)});
 	}
 
-	if (choices.length === 0) throw new Error('no free room with 2 sources and a controller');
-	console.log(JSON.stringify(choices.sort((a, b) => b.score - a.score).slice(0, 3)));
+	// Walled rooms that open later: future novice or respawn zones.
+	const opening = {};
+	for (const r of rooms.filter(r => stats[r]?.openTime > now)) {
+		const s = stats[r];
+		const key = Math.round(s.openTime / 3_600_000);
+		opening[key] ||= {room: r, opens: new Date(s.openTime).toISOString().slice(0, 16), type: s.novice > s.openTime ? 'novice' : (s.respawnArea > s.openTime ? 'respawn' : 'normal'), rooms: 0};
+		opening[key].rooms++;
+	}
+
+	if (choices.length === 0) throw new Error('no free room with a controller and enough sources');
+	console.log(JSON.stringify({
+		choices: choices.sort((a, b) => b.score - a.score).slice(0, 5),
+		upcoming: Object.keys(opening).sort().slice(0, 3).map(k => opening[k]),
+	}));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) main().catch(error => {
