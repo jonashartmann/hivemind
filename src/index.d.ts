@@ -211,6 +211,10 @@ declare const STRUCTURE_NUKER: STRUCTURE_NUKER;
 declare const STRUCTURE_FACTORY: STRUCTURE_FACTORY;
 declare const STRUCTURE_INVADER_CORE: STRUCTURE_INVADER_CORE;
 declare const STRUCTURE_PORTAL: STRUCTURE_PORTAL;
+declare const STRUCTURE_TERMINAL_NODE: 'terminalNode';
+
+declare const TERMINAL_NODE_HITS: 2_000_000;
+declare const TERMINAL_NODE_REPAIR_PER_TICK: 400;
 
 declare const RESOURCE_ENERGY: RESOURCE_ENERGY;
 declare const RESOURCE_POWER: RESOURCE_POWER;
@@ -2321,7 +2325,8 @@ type StructureConstant =
     | STRUCTURE_CONTROLLER
     | STRUCTURE_POWER_BANK
     | STRUCTURE_PORTAL
-    | STRUCTURE_INVADER_CORE;
+    | STRUCTURE_INVADER_CORE
+    | 'terminalNode';
 
 type STRUCTURE_EXTENSION = "extension";
 type STRUCTURE_RAMPART = "rampart";
@@ -2903,6 +2908,13 @@ interface GameMap {
      * All draw coordinates are measured in global game coordinates (`RoomPosition`).
      */
     visual: MapVisual;
+	/**
+	 * Check if two rooms are connected via a terminal node network (engine 4.4.x+).
+	 * @param room1 The name of the first room.
+	 * @param room2 The name of the second room.
+	 * @returns True if connected.
+	 */
+	hasTerminalConnection(room1: string, room2: string): boolean;
 }
 
 // No static is available
@@ -5575,6 +5587,14 @@ interface StructureTerminalConstructor extends _Constructor<StructureTerminal>, 
 declare const StructureTerminal: StructureTerminalConstructor;
 
 /**
+ * A terminal node that connects rooms via the terminal network (engine 4.4.x+).
+ * Maximum hits: TERMINAL_NODE_HITS (2,000,000). Repairs at TERMINAL_NODE_REPAIR_PER_TICK per tick.
+ */
+interface StructureTerminalNode extends Structure<'terminalNode'> {
+	readonly prototype: StructureTerminalNode;
+}
+
+/**
  * Contains up to 2,000 resource units. Can be constructed in neutral rooms. Decays for 5,000 hits per 100 ticks.
  */
 interface StructureContainer extends Structure<STRUCTURE_CONTAINER> {
@@ -5788,6 +5808,7 @@ interface ConcreteStructureMap {
     [STRUCTURE_POWER_BANK]: StructurePowerBank;
     [STRUCTURE_PORTAL]: StructurePortal;
     [STRUCTURE_INVADER_CORE]: StructureInvaderCore;
+	['terminalNode']: StructureTerminalNode;
 }
 
 /**
