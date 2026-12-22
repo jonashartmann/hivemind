@@ -17,6 +17,7 @@ STATE=${STATE:-$HOME/.local/state/hivemind-swarm}
 WT=$STATE/worktrees/release
 PROM=${PROM:-http://127.0.0.1:9090}
 GRAFANA=${GRAFANA:-http://127.0.0.1:3000}
+# RELEASE_CHECK="npm run build" skips the scenario for a one-off release (run by hand).
 QUIET=${QUIET:-900}   # wait until master has not changed for this long before releasing
 mkdir -p "$STATE/ops"
 # shellcheck disable=SC1091
@@ -107,7 +108,7 @@ check_release() {
 
 	log "release $sha: validating"
 	if [ ! -d "$WT" ]; then git -C "$REPO" worktree add -q --detach "$WT" origin/master; else git -C "$WT" checkout -q --detach -f origin/master && git -C "$WT" clean -fdq; fi
-	if ! (cd "$WT" && npm ci --silent && npm run validate) > "$STATE/ops/release-$sha.log" 2>&1; then
+	if ! (cd "$WT" && npm ci --silent && ${RELEASE_CHECK:-npm run validate}) > "$STATE/ops/release-$sha.log" 2>&1; then
 		echo "$sha" > "$STATE/ops/pending-sha" # do not retry the same commit
 		gh issue create -R "$QUEUE" --label incident --title "Release $sha failed validation" \
 			--body "\`npm run validate\` failed on master $sha. Log: \`$STATE/ops/release-$sha.log\`" >/dev/null
