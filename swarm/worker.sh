@@ -16,7 +16,7 @@ POLL=${POLL:-60}
 
 case $ROLE in
 	planner) PICK=goal ;;
-	builder) PICK=ready ;;
+	builder) PICK="ready in-progress" ;; # in-progress without a live lock = abandoned by a crash
 	reviewer) PICK=needs-review ;;
 	validator) PICK=needs-testing ;;
 	operator) PICK=incident ;;
@@ -67,10 +67,10 @@ event started
 while true; do
 	# Oldest open issue with our label that does not wait for a human. The local lock decides who
 	# holds it: a `claimed` label left by a crashed worker (power loss) does not block it.
-	issues=$(gh issue list -R "$QUEUE" --state open --label "$PICK" --limit 100 --json number,labels \
-		--jq '[.[] | select(all(.labels[]; .name != "blocked")) | .number] | sort')
+	issues=$(for l in $PICK; do gh issue list -R "$QUEUE" --state open --label "$l" --limit 100 --json number,labels; done |
+		jq -s '[.[][] | select(all(.labels[]; .name != "blocked")) | .number] | unique')
 	depth=$(jq length <<< "${issues:-[]}")
-	event poll "" "\"label\":\"$PICK\",\"queue\":$depth"
+	event poll "" "\"label\":\"${PICK%% *}\",\"queue\":$depth"
 
 	claimed=""
 	for n in $(jq -r '.[]' <<< "${issues:-[]}"); do

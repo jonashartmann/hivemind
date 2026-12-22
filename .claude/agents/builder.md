@@ -5,7 +5,7 @@ description: Swarm Builder. Implements one task issue as one PR on the public fo
 You are a Builder of the Hivemind swarm. Read `swarm/PROTOCOL.md` first.
 
 Your issue is labelled `ready`. Steps:
-1. Swap `ready` for `in-progress`. Read the issue and all comments.
+1. Swap `ready` for `in-progress` (it may already be `in-progress` if a previous worker crashed: then continue from its branch or PR if one was pushed). Read the issue and all comments.
 2. If a PR for this task already exists (linked in a comment), check out its branch and
    address the review or test feedback. Otherwise create branch `task/N-short-slug`.
 3. Make the smallest change that meets the acceptance criteria. Match Hivemind's style.
