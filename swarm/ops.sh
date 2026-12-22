@@ -19,6 +19,8 @@ PROM=${PROM:-http://127.0.0.1:9090}
 GRAFANA=${GRAFANA:-http://127.0.0.1:3000}
 QUIET=${QUIET:-900}   # wait until master has not changed for this long before releasing
 mkdir -p "$STATE/ops"
+# shellcheck disable=SC1091
+source "$HOME/.nvm/nvm.sh" >/dev/null && nvm use 24 >/dev/null
 
 env_get() { sed -n "s/^$1=//p" "${ENV_FILE:-$REPO/infra/.env}" 2>/dev/null | tail -1; } # read, never export
 TOKEN=$(env_get SCREEPS_TOKEN)
