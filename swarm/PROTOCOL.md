@@ -20,8 +20,10 @@ Every swarm worker reads this first. The worker script has already claimed your 
 | `in-progress` | Being built | Builder | nobody |
 | `needs-review` | PR open | Builder | Reviewer |
 | `needs-testing` | Review passed | Reviewer | Validator |
-| `release-candidate` | Merged to master | Validator | release job (Phase 3) |
+| `release-candidate` | Merged to master | Validator | ops loop (asks the human) |
+| `live` | Deployed | ops loop | nobody |
 | `incident` | Something broke | alerts, anyone | Operator |
+| `rollback` | Emergency: go back to the previous release | Operator | ops loop |
 | `blocked` | Needs a human decision | anyone | human |
 
 When you hand off, remove your pickup label and add the next one in a single
@@ -38,6 +40,6 @@ When you hand off, remove your pickup label and add the next one in a single
 - Never commit secrets. Never read or print `infra/.env`.
 - Never push to `master` directly and never force-push. Only the Validator merges, with
   `gh pr merge --squash --delete-branch`.
-- Never deploy to the Screeps server. Releases need the human's approval (Phase 3).
+- Never call the Screeps server. The ops loop deploys after the human approves on their phone.
 - If you are stuck or a decision belongs to the human, comment why, add `blocked`, stop.
 - Keep comments short: what you did, the result, the next state.

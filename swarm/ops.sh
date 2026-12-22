@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Trusted ops loop (no Claude). The only code that holds the Screeps token. Every minute:
+#   1. alerts: Prometheus checks -> incident issues + phone push
+#   2. rollback: an issue labelled `rollback` (set by the Operator) -> switch to the previous branch
+#   3. release: new merged work on master -> validate, upload, ask for approval on the phone
+#   4. approval: the phone's Deploy button -> make the uploaded branch live
+# Usage: swarm/ops.sh            (loop, as hivemind-ops.service)
+#        swarm/ops.sh rollback   (manual emergency rollback)
+# ponytail: same unix user as the agents, so the token is guarded by their permission rules,
+# not by the OS. Upgrade path: run the workers as a separate user.
+set -uo pipefail
+
+SWARM=$(dirname "$(readlink -f "$0")")
+REPO=$(dirname "$SWARM")
+QUEUE=${QUEUE:-jonashartmann/hivemind-queue}
+STATE=${STATE:-$HOME/.local/state/hivemind-swarm}
+WT=$STATE/worktrees/release
+PROM=${PROM:-http://127.0.0.1:9090}
+GRAFANA=${GRAFANA:-http://127.0.0.1:3000}
+QUIET=${QUIET:-900}   # wait until master has not changed for this long before releasing
+mkdir -p "$STATE/ops"
+
+env_get() { sed -n "s/^$1=//p" "${ENV_FILE:-$REPO/infra/.env}" 2>/dev/null | tail -1; } # read, never export
+TOKEN=$(env_get SCREEPS_TOKEN)
+SHARD=$(env_get SCREEPS_SHARD); SHARD=${SHARD:-shard3}
+HOST=$(env_get SCREEPS_HOST); HOST=${HOST:-https://screeps.com}
+NTFY=$(env_get NTFY_URL); NTFY=${NTFY:-https://ntfy.sh}
+TOPIC=$(env_get NTFY_TOPIC)
+APPROVE=$(env_get NTFY_APPROVE_TOPIC)
+
+log() { echo "$(date -Is) $*"; }
+api() { # api GET|POST path [json]
+	curl -sf -m 30 -X "$1" "$HOST/api/$2" -H "X-Token: $TOKEN" -H 'Content-Type: application/json' ${3:+-d "$3"}
+}
+push() { # push title message [extra curl args...]
+	local t=$1 m=$2; shift 2
+	[ -n "$TOPIC" ] && curl -s -m 10 -o /dev/null -H "Title: $t" "$@" -d "$m" "$NTFY/$TOPIC"
+	log "push: $t: $m"
+}
+mark() { # Grafana annotation, shown on both dashboards
+	curl -s -m 5 -o /dev/null -XPOST "$GRAFANA/api/annotations" -H 'Content-Type: application/json' \
+		-d "$(jq -nc --arg t "$1" --arg tag "$2" '{time:(now*1000|floor),tags:["release",$tag],text:$t}')"
+}
+active_branch() { api GET user/branches | jq -r '.list[] | select(.activeWorld) | .branch'; }
+set_active() { api POST user/set-active-branch "$(jq -nc --arg b "$1" '{branch:$b,activeName:"activeWorld"}')" >/dev/null; }
+
+rollback() { # rollback reason
+	local prev cur
+	prev=$(cat "$STATE/ops/previous-branch" 2>/dev/null); cur=$(active_branch)
+	if [ -z "$prev" ] || [ "$prev" = "$cur" ]; then push "Rollback impossible" "No previous branch to go back to (live: $cur)." -H 'Priority: urgent'; return 1; fi
+	set_active "$prev" || { push "Rollback FAILED" "Could not activate $prev." -H 'Priority: urgent'; return 1; }
+	echo "$cur" > "$STATE/ops/previous-branch"
+	mark "Rollback $cur -> $prev: $1" rollback
+	push "Rolled back to $prev" "$1. A fix task follows; you approve the next release." -H 'Priority: high' -H 'Tags: rewind'
+}
+
+# 1. Alerts. Each check is a PromQL expression that returns a result while the problem lasts.
+ALERTS=(
+	'Exporter down|up{job="screeps"} == 0'
+	'CPU bucket low|screeps_cpu_bucket < 2000'
+	'Console error storm|increase(screeps_console_errors_total[10m]) > 20'
+	'Room lost|count(screeps_room_rcl) < max_over_time(count(screeps_room_rcl)[2h:5m])'
+	'No creeps|sum(screeps_creeps) == 0'
+)
+check_alerts() {
+	[ -n "$TOKEN" ] || return 0 # exporter only runs with a token
+	local a name expr value open
+	open=$(gh issue list -R "$QUEUE" --state open --label incident --json title --jq '.[].title') || return 0
+	for a in "${ALERTS[@]}"; do
+		name=${a%%|*}; expr=${a#*|}
+		value=$(curl -sG -m 10 "$PROM/api/v1/query" --data-urlencode "query=$expr" | jq -r '.data.result[0].value[1] // empty' 2>/dev/null)
+		[ -z "$value" ] && continue
+		grep -qxF "Alert: $name" <<< "$open" && continue
+		gh issue create -R "$QUEUE" --label incident --title "Alert: $name" \
+			--body "Prometheus check \`$expr\` fired with value $value at $(date -Is). Live branch: $(active_branch)." >/dev/null
+		push "Incident: $name" "Value $value. The Operator is on it." -H 'Tags: warning'
+	done
+}
+
+# 2. Rollback requests from the Operator (it cannot hold the token itself).
+check_rollback() {
+	local n
+	for n in $(gh issue list -R "$QUEUE" --state open --label rollback --json number --jq '.[].number'); do
+		if rollback "Requested on $QUEUE#$n"; then
+			gh issue comment "$n" -R "$QUEUE" -b "Rolled back to \`$(active_branch)\`." >/dev/null
+		else
+			gh issue comment "$n" -R "$QUEUE" -b "Rollback failed or impossible. The human has been notified." >/dev/null
+			gh issue edit "$n" -R "$QUEUE" --add-label blocked >/dev/null
+		fi
+		gh issue edit "$n" -R "$QUEUE" --remove-label rollback >/dev/null
+	done
+}
+
+# 3. Release: build validated master, upload to the inactive release branch, ask on the phone.
+check_release() {
+	local sha age cur target code map
+	git -C "$REPO" fetch -q origin || return 0
+	sha=$(git -C "$REPO" rev-parse --short origin/master)
+	[ "$sha" = "$(cat "$STATE/ops/live-sha" 2>/dev/null)" ] && return 0
+	[ "$sha" = "$(cat "$STATE/ops/pending-sha" 2>/dev/null)" ] && return 0
+	[ -n "$(gh issue list -R "$QUEUE" --state open --label release-candidate --json number --jq '.[0].number')" ] || return 0
+	age=$(( $(date +%s) - $(git -C "$REPO" log -1 --format=%ct origin/master) ))
+	[ "$age" -lt "$QUIET" ] && return 0
+	[ -n "$TOKEN" ] || { log "release $sha ready but no SCREEPS_TOKEN"; return 0; }
+
+	log "release $sha: validating"
+	if [ ! -d "$WT" ]; then git -C "$REPO" worktree add -q --detach "$WT" origin/master; else git -C "$WT" checkout -q --detach -f origin/master && git -C "$WT" clean -fdq; fi
+	if ! (cd "$WT" && npm ci --silent && npm run validate) > "$STATE/ops/release-$sha.log" 2>&1; then
+		echo "$sha" > "$STATE/ops/pending-sha" # do not retry the same commit
+		gh issue create -R "$QUEUE" --label incident --title "Release $sha failed validation" \
+			--body "\`npm run validate\` failed on master $sha. Log: \`$STATE/ops/release-$sha.log\`" >/dev/null
+		push "Release $sha failed validation" "An incident was filed." -H 'Tags: x'
+		return 0
+	fi
+
+	cur=$(active_branch) || { log "branches API failed"; return 0; }
+	target=release-a; [ "$cur" = release-a ] && target=release-b
+	api GET user/branches | jq -e --arg b "$target" '.list[] | select(.branch==$b)' >/dev/null ||
+		api POST user/clone-branch "$(jq -nc --arg b "$target" '{branch:"",newName:$b,defaultModules:{}}')" >/dev/null
+	code=$WT/dist/main.js; map=$WT/dist/main.js.map.js
+	jq -n --arg b "$target" --rawfile main "$code" --rawfile map "$map" '{branch:$b,modules:{main:$main,"main.js.map":$map}}' > "$STATE/ops/upload.json"
+	curl -sf -m 120 -XPOST "$HOST/api/user/code" -H "X-Token: $TOKEN" -H 'Content-Type: application/json' \
+		--data-binary @"$STATE/ops/upload.json" >/dev/null || { log "upload failed"; return 0; }
+
+	echo "$sha $target $(date +%s)" > "$STATE/ops/pending"; echo "$sha" > "$STATE/ops/pending-sha"
+	local tasks scenario
+	tasks=$(gh issue list -R "$QUEUE" --state open --label release-candidate --json number,title --jq '.[] | "#\(.number) \(.title)"')
+	scenario=$(grep '^{"ticks"' "$STATE/ops/release-$sha.log" | tail -1)
+	push "Release $sha ready" "$(printf 'Uploaded to %s (not live).\n%s\nScenario: %s' "$target" "$tasks" "$scenario")" \
+		-H "Actions: http, Deploy $sha, $NTFY/$APPROVE, method=POST, body=deploy $sha, clear=true" -H 'Tags: package'
+}
+
+# 4. Approval: a "deploy <sha>" message on the secret approve topic, sent after the request.
+check_approval() {
+	local sha target since n
+	[ -f "$STATE/ops/pending" ] || return 0
+	read -r sha target since < "$STATE/ops/pending"
+	[ -n "$APPROVE" ] || return 0
+	curl -s -m 10 "$NTFY/$APPROVE/json?poll=1&since=$since" | jq -e --arg m "deploy $sha" 'select(.event=="message" and .message==$m)' >/dev/null || return 0
+	[ "$(git -C "$REPO" rev-parse --short origin/master)" = "$sha" ] || log "note: master moved past $sha; deploying the approved $sha"
+	local cur; cur=$(active_branch)
+	set_active "$target" || { push "Deploy $sha FAILED" "Could not activate $target." -H 'Priority: high'; return 0; }
+	echo "$cur" > "$STATE/ops/previous-branch"; echo "$sha" > "$STATE/ops/live-sha"; rm -f "$STATE/ops/pending"
+	mark "Release $sha live on $target" deploy
+	for n in $(gh issue list -R "$QUEUE" --state open --label release-candidate --json number --jq '.[].number'); do
+		gh issue edit "$n" -R "$QUEUE" --remove-label release-candidate --add-label live >/dev/null
+		gh issue close "$n" -R "$QUEUE" -c "Live in release $sha." >/dev/null
+	done
+	push "Release $sha is live" "Running on $target. Previous: $cur (rollback target)." -H 'Tags: rocket'
+}
+
+if [ "${1:-}" = rollback ]; then rollback "Manual rollback"; exit; fi
+while true; do
+	check_alerts; check_rollback; check_release; check_approval
+	[ -n "${ONCE:-}" ] && break
+	sleep "${POLL:-60}"
+done

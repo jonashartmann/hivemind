@@ -571,5 +571,26 @@
     }
    }
   ]
+ },
+ "annotations": {
+  "list": [
+   {
+    "name": "Releases",
+    "datasource": {
+     "type": "grafana",
+     "uid": "-- Grafana --"
+    },
+    "enable": true,
+    "iconColor": "#5794F2",
+    "target": {
+     "type": "tags",
+     "tags": [
+      "release"
+     ],
+     "limit": 100,
+     "matchAny": true
+    }
+   }
+  ]
  }
 }
