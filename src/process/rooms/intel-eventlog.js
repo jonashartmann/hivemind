@@ -1,4 +1,4 @@
-// ponytail: pure helper so the test can run before build (no TS imports)
+// ponytail: plain JS so swarm tests can import without a build step
 const EVENT_ATTACK = 1;
 const EVENT_ATTACK_CONTROLLER = 3;
 

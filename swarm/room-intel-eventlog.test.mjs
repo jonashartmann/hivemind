@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {applyEventLogToEnemies} from './room-intel-eventlog.mjs';
+import {applyEventLogToEnemies} from '../src/process/rooms/intel-eventlog.js';
 
 const NOW = 1000;
 

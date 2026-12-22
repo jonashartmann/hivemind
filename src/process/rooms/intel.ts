@@ -1,5 +1,6 @@
 /* global FIND_HOSTILE_STRUCTURES STRUCTURE_INVADER_CORE */
 
+import {applyEventLogToEnemies} from './intel-eventlog.js';
 import cache from 'utils/cache';
 import Process from 'process/process';
 import hivemind from 'hivemind';
@@ -112,18 +113,13 @@ export default class RoomIntelProcess extends Process {
 		});
 
 		// Event-log scan: catches attacks during cache windows at ~zero CPU cost.
-		if (this.room.memory.enemies.safe) {
-			for (const event of this.room.getEventLog()) {
-				if (event.event !== EVENT_ATTACK && event.event !== EVENT_ATTACK_CONTROLLER) continue;
-				// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- event.objectId is string, not Id<>
-				const creep = Game.getObjectById(event.objectId as Id<AnyCreep>);
-				if (!creep || creep.my || hivemind.relations.isAlly((creep as Creep).owner?.username)) continue;
-				this.room.memory.enemies.safe = false;
-				// eslint-disable-next-line @typescript-eslint/restrict-plus-operands -- Game.time is number, false positive
-				this.room.memory.enemies.expires = Game.time + 10;
-				break;
-			}
-		}
+		applyEventLogToEnemies(
+			this.room.memory.enemies,
+			this.room.getEventLog(),
+			id => Game.getObjectById(id as Id<AnyCreep>),
+			username => hivemind.relations.isAlly(username),
+			Game.time,
+		);
 
 		if (this.room.isMine() && !this.room.memory.enemies.safe) {
 			this.room.assertMilitarySituation();
