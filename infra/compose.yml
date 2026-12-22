@@ -36,6 +36,20 @@ services:
     network_mode: host
     restart: unless-stopped
 
+  # Grafana on the VPN address too (GRAFANA_VPN_ADDR in .env, e.g. 172.30.0.3). Only that address
+  # listens; the VPN's own firewall decides who reaches it. Without the variable this does nothing.
+  grafana-vpn:
+    profiles: [vpn]
+    image: docker.io/library/node:24-alpine
+    command: [node, /app/tcp-forward.mjs]
+    environment:
+      LISTEN: ${GRAFANA_VPN_ADDR:-127.0.0.1}:3000
+      TARGET: 127.0.0.1:3000
+    volumes:
+      - ./tcp-forward.mjs:/app/tcp-forward.mjs:ro
+    network_mode: host
+    restart: unless-stopped
+
   exporter:
     profiles: [live]
     image: docker.io/library/node:24-alpine

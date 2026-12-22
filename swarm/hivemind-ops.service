@@ -4,6 +4,9 @@ Description=Hivemind ops (release gate, rollback, alerts)
 After=network-online.target
 
 [Service]
+# Bring the observability stack back after a reboot (rootful podman does not restart it by itself).
+Environment=DOCKER_HOST=unix:///run/podman/podman.sock
+ExecStartPre=-/bin/sh -c 'cd "$(dirname "$(readlink -f %h/.local/share/hivemind-swarm/ops)")/../infra" && podman compose --profile live --profile vpn up -d'
 ExecStart=%h/.local/share/hivemind-swarm/ops
 Restart=always
 RestartSec=30
