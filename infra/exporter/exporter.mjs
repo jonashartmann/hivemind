@@ -106,7 +106,7 @@ function main() {
 	http.createServer((request, response) => {
 		response.writeHead(200, {'Content-Type': 'text/plain; version=0.0.4'});
 		response.end(toMetrics(state.stats, state));
-	}).listen(Number(env.PORT || 9101));
+	}).listen(Number(env.PORT || 9101), '127.0.0.1');
 
 	// Console → Loki, batched every 5 s.
 	let batch = [];
