@@ -128,8 +128,33 @@ check_release() {
 	local tasks scenario
 	tasks=$(gh issue list -R "$QUEUE" --state open --label release-candidate --json number,title --jq '.[] | "#\(.number) \(.title)"')
 	scenario=$(grep '^{"ticks"' "$STATE/ops/release-$sha.log" | tail -1)
-	push "Release $sha ready" "$(printf 'Uploaded to %s (not live).\n%s\nScenario: %s' "$target" "$tasks" "$scenario")" \
+	local spawn=""
+	rm -f "$STATE/ops/spawn.json"
+	if [ "$(api GET user/world-status | jq -r .status)" = empty ]; then # no spawn yet: choose where the first one goes
+		if SCREEPS_TOKEN=$TOKEN SCREEPS_HOST=$HOST SCREEPS_SHARD=$SHARD node "$SWARM/pick-spawn.mjs" > "$STATE/ops/spawn.json" 2> "$STATE/ops/spawn.err"; then
+			spawn=$(jq -r '"\nFirst spawn: " + ([.[] | "\(.room) at \(.x),\(.y) (\(["open map","respawn zone","novice zone"][.zone]), \(.swamp)% swamp, nearest player \(.playerDistance) rooms)"] | join(", else "))' "$STATE/ops/spawn.json")
+		else
+			rm -f "$STATE/ops/spawn.json"; spawn="\nNo spawn room yet ($(head -c 120 "$STATE/ops/spawn.err")). Retried when you tap Deploy."
+		fi
+	fi
+	push "Release $sha ready" "$(printf 'Uploaded to %s (not live).\n%s\nScenario: %s%b' "$target" "$tasks" "$scenario" "$spawn")" \
 		-H "Actions: http, Deploy $sha, $NTFY/$APPROVE, method=POST, body=deploy $sha, clear=true" -H 'Tags: package'
+}
+
+# First spawn, when the account has none: try the picked rooms in order (pick again if none were picked).
+place_spawn() {
+	[ "$(api GET user/world-status | jq -r .status)" = empty ] || { rm -f "$STATE/ops/spawn.json"; return 0; }
+	[ -s "$STATE/ops/spawn.json" ] || SCREEPS_TOKEN=$TOKEN SCREEPS_HOST=$HOST SCREEPS_SHARD=$SHARD node "$SWARM/pick-spawn.mjs" > "$STATE/ops/spawn.json" 2> "$STATE/ops/spawn.err"
+	local r x y
+	while read -r r x y; do
+		if api POST game/place-spawn "$(jq -nc --arg r "$r" --argjson x "$x" --argjson y "$y" --arg s "$SHARD" '{room:$r,x:$x,y:$y,name:"Spawn1",shard:$s}')" >/dev/null; then
+			rm -f "$STATE/ops/spawn.json"; mark "First spawn placed in $r at $x,$y" spawn
+			push "Spawn placed" "$r at $x,$y on $SHARD." -H 'Tags: house'; return 0
+		fi
+		log "place-spawn refused: $r $x,$y"
+	done < <(jq -r '.[] | "\(.room) \(.x) \(.y)"' "$STATE/ops/spawn.json" 2>/dev/null)
+	rm -f "$STATE/ops/spawn.json"
+	push "Spawn placement FAILED" "No room could be used ($(head -c 120 "$STATE/ops/spawn.err" 2>/dev/null)). The code is live; place the spawn in the game." -H 'Priority: high'
 }
 
 # 4. Approval: a "deploy <sha>" message on the secret approve topic, sent after the request.
@@ -144,6 +169,7 @@ check_approval() {
 	set_active "$target" || { push "Deploy $sha FAILED" "Could not activate $target." -H 'Priority: high'; return 0; }
 	echo "$cur" > "$STATE/ops/previous-branch"; echo "$sha" > "$STATE/ops/live-sha"; rm -f "$STATE/ops/pending"
 	mark "Release $sha live on $target" deploy
+	place_spawn
 	for n in $(gh issue list -R "$QUEUE" --state open --label release-candidate --json number --jq '.[].number'); do
 		gh issue edit "$n" -R "$QUEUE" --remove-label release-candidate --add-label live >/dev/null
 		gh issue close "$n" -R "$QUEUE" -c "Live in release $sha." >/dev/null

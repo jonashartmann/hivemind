@@ -27,4 +27,4 @@ jobs:
     - name: Rung 3 - server-mockup scenario
       run: npm ci --prefix test/scenario && npm --prefix test/scenario test
     - name: Exporter tests
-      run: node --test 'infra/exporter/*.test.mjs'
+      run: node --test 'infra/exporter/*.test.mjs' 'swarm/*.test.mjs'
