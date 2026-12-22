@@ -185,8 +185,11 @@ export default class RoomDefense {
 	 */
 	getEnemyStrength(): EnemyStrength {
 		// Drop TTL to 1 on attack events so towers fire within 1 tick.
-		const hasAttackEvent = this.room.getEventLog().some(
-			event => event.event === EVENT_ATTACK || event.event === EVENT_ATTACK_CONTROLLER,
+		// ponytail: 1-tick cache prevents 30+ getEventLog() calls per tick when getEnemyStrength() is called from multiple sites.
+		const hasAttackEvent = cache.inHeap('hasAttackEvent:' + this.roomName, 1, () =>
+			this.room.getEventLog().some(
+				event => event.event === EVENT_ATTACK || event.event === EVENT_ATTACK_CONTROLLER,
+			),
 		);
 		const ttl = hasAttackEvent ? 1 : 5;
 		return cache.inHeap('getEnemyStrength:' + this.roomName, ttl, () => {
