@@ -2,7 +2,7 @@
 # Installs the worker unit and enables one unit per worker. Start with: swarm/install.sh --start
 set -euo pipefail
 SWARM=$(cd "$(dirname "$0")" && pwd)
-WORKERS=(planner-1 builder-1 builder-2 reviewer-1 validator-1 operator-1)
+WORKERS=(planner-1 builder-1 builder-2 reviewer-1 validator-1 operator-1 strategist-1)
 mkdir -p ~/.config/systemd/user ~/.local/share/hivemind-swarm
 ln -sf "$SWARM/worker.sh" ~/.local/share/hivemind-swarm/worker
 ln -sf "$SWARM/ops.sh" ~/.local/share/hivemind-swarm/ops

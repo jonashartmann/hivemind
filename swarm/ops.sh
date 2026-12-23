@@ -80,6 +80,52 @@ check_alerts() {
 	done
 }
 
+# Fights: edge-triggered phone pushes (not incidents; the bot fights by itself). When one ends,
+# a `strategy` issue asks the Strategist for a post-mortem. Active fights live in $STATE/ops/fights.
+FIGHTS=(
+	'defense|Under attack|urgent|rotating_light'
+	'offense|Attacking|high|crossed_swords'
+)
+check_fights() {
+	[ -n "$TOKEN" ] || return 0
+	local f kind title prio tag now room players strength since
+	# No fresh data (exporter down) must not look like every fight ending.
+	[ "$(curl -sG -m 10 "$PROM/api/v1/query" --data-urlencode 'query=up{job="screeps"}' | jq -r '.data.result[0].value[1] // 0')" = 1 ] || return 0
+	now=$(for f in "${FIGHTS[@]}"; do
+		kind=${f%%|*}
+		curl -sG -m 10 "$PROM/api/v1/query" --data-urlencode "query=screeps_fight_$kind" |
+			jq -r --arg k "$kind" '.data.result[] | "\($k) \(.metric.room) \(.value[1]) \(.metric.players)"' 2>/dev/null
+	done) || return 0
+	touch "$STATE/ops/fights"
+	while read -r kind room strength players; do # started
+		[ -n "$kind" ] || continue
+		grep -q "^$kind $room " "$STATE/ops/fights" && continue
+		IFS='|' read -r _ title prio tag <<< "$(printf '%s\n' "${FIGHTS[@]}" | grep "^$kind|")"
+		echo "$kind $room $(date +%s) $strength ${players:--}" >> "$STATE/ops/fights"
+		mark "$title: $room (${players:-unknown}, strength $strength)" fight
+		push "$title: $room" "Players: ${players:-unknown}. Strength $strength. Grafana: $GRAFANA" -H "Priority: $prio" -H "Tags: $tag"
+	done <<< "$now"
+	while read -r kind room since strength players; do # ended
+		[ -n "$kind" ] || continue
+		grep -q "^$kind $room " <<< "$now" && continue
+		sed -i "/^$kind $room /d" "$STATE/ops/fights"
+		IFS='|' read -r _ title _ _ <<< "$(printf '%s\n' "${FIGHTS[@]}" | grep "^$kind|")"
+		push "$title over: $room" "Lasted $(( ($(date +%s) - since) / 60 )) min. Strategist will review." -H 'Tags: white_check_mark'
+		gh issue create -R "$QUEUE" --label strategy --title "Post-mortem: $kind in $room" \
+			--body "$title in $room from $(date -Is -d "@$since") to $(date -Is). Players: $players. Peak strength at start: $strength (defense: 2 normal, 3 strong, 4 deadly; offense: our combat creeps). Live branch: $(active_branch)." >/dev/null
+	done < "$STATE/ops/fights"
+}
+
+# Daily strategy review, so the Strategist watches the bot even when nothing happens.
+check_review() {
+	[ -n "$TOKEN" ] || return 0
+	[ -z "$(find "$STATE/ops/review" -mmin -1440 2>/dev/null)" ] || return 0
+	touch "$STATE/ops/review"
+	[ -n "$(gh issue list -R "$QUEUE" --state open --label strategy --json number --jq '.[0].number')" ] && return 0
+	gh issue create -R "$QUEUE" --label strategy --title "Daily review $(date +%F)" \
+		--body "Routine review of the last 24h. Live branch: $(active_branch)." >/dev/null
+}
+
 # 2. Rollback requests from the Operator (it cannot hold the token itself).
 check_rollback() {
 	local n
@@ -208,7 +254,7 @@ check_approval() {
 
 if [ "${1:-}" = rollback ]; then rollback "Manual rollback"; exit; fi
 while true; do
-	check_alerts; check_rollback; check_release; check_approval; track_spawn
+	check_alerts; check_fights; check_review; check_rollback; check_release; check_approval; track_spawn
 	[ -n "${ONCE:-}" ] && break
 	sleep "${POLL:-60}"
 done

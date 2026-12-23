@@ -70,6 +70,13 @@ export function toMetrics(stats, extra = {}) {
 	}
 
 	for (const [process, cpu] of Object.entries(stats.processes ?? {})) add('process_cpu', cpu, {process});
+	// Recent fights: one series per room, value = strength; the ops loop pushes when one appears or ends.
+	for (const kind of ['defense', 'offense']) {
+		for (const [room, f] of Object.entries(stats.fights?.[kind] ?? {})) {
+			add(`fight_${kind}`, f.strength, {room, players: (f.players ?? []).join(',')});
+		}
+	}
+
 	return out.join('\n') + '\n';
 }
 

@@ -23,6 +23,7 @@ case $ROLE in
 	reviewer) PICK=needs-review; MODEL=claude-sonnet-5-6 ;;
 	validator) PICK=needs-testing; MODEL=claude-haiku-5-5 ;;
 	operator) PICK=incident; MODEL=claude-haiku-5-5 ;;
+	strategist) PICK=strategy; MODEL=claude-opus-5-6 ;; # judgement over live data, at most a few runs a day
 	*) echo "unknown role: $ROLE" >&2; exit 1 ;;
 esac
 MODEL=${MODEL_OVERRIDE:-$MODEL}
