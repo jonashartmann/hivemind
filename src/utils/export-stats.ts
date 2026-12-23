@@ -3,6 +3,9 @@
  * for the external exporter (infra/exporter) to read via the Screeps API.
  */
 
+import hivemind from 'hivemind';
+import findOffenseFight from 'utils/offense-fights';
+
 declare global {
 	interface Memory {
 		stats: BotStats;
@@ -17,7 +20,7 @@ declare global {
 		rooms: Record<string, {rcl: number; progress: number; progressTotal: number; energyAvailable: number; energyCapacity: number; storedEnergy: number}>;
 		processes: Record<string, number>;
 		// Fights seen in the last FIGHT_MEMORY ticks, so a once-a-minute poll does not miss short raids.
-		// defense: our rooms with player attackers (strength >= 2); offense: foreign-owned rooms with our combat creeps.
+		// defense: our rooms with player attackers (strength >= 2); offense: other rooms where our creeps attacked or were attacked by players.
 		fights?: {
 			defense: Record<string, Fight>;
 			offense: Record<string, Fight>;
@@ -29,7 +32,6 @@ declare global {
 }
 
 const FIGHT_MEMORY = 100;
-const COMBAT_PARTS = new Set<BodyPartConstant>([ATTACK, RANGED_ATTACK]);
 
 function remember(previous: Record<string, Fight> | undefined, current: Record<string, Sighting>): Record<string, Fight> {
 	const result: Record<string, Fight> = {};
@@ -49,6 +51,11 @@ function remember(previous: Record<string, Fight> | undefined, current: Record<s
 	return result;
 }
 
+// Creeps killed this tick are only found through their tombstone.
+function resolverFor(room: Room) {
+	return (id: string) => Game.getObjectById(id as Id<any>) ?? room.find(FIND_TOMBSTONES).find(tombstone => tombstone.creep.id === id)?.creep;
+}
+
 export default function exportStats() {
 	const creeps: Record<string, number> = {};
 	for (const creep of Object.values(Game.creeps)) {
@@ -58,14 +65,17 @@ export default function exportStats() {
 
 	const defense: Record<string, Sighting> = {};
 	const offense: Record<string, Sighting> = {};
-	for (const creep of Object.values(Game.creeps)) {
-		const owner = creep.room.controller?.owner?.username ?? creep.room.controller?.reservation?.username;
-		if (!owner || owner === creep.owner.username || owner === 'Invader' || creep.room.controller?.my) continue;
-		if (!creep.body.some(part => COMBAT_PARTS.has(part.type))) continue;
+	for (const room of Object.values(Game.rooms)) {
+		// Only parse logs that contain an attack (1) or controller attack (3).
+		if (room.controller?.my || !/"event":[13]\D/.test(room.getEventLog(true))) continue;
 
-		const fight = offense[creep.room.name] ?? (offense[creep.room.name] = {strength: 0, players: [owner]});
-		// Ponytail: offense strength = our combat creep count in the room.
-		fight.strength++;
+		const fight = findOffenseFight(
+			room.getEventLog(),
+			resolverFor(room),
+			room.controller,
+			name => hivemind.relations.isAlly(name) || hivemind.relations.isNpc(name),
+		);
+		if (fight) offense[room.name] = fight;
 	}
 
 	const rooms: BotStats['rooms'] = {};

@@ -84,7 +84,7 @@ check_alerts() {
 # a `strategy` issue asks the Strategist for a post-mortem. Active fights live in $STATE/ops/fights.
 FIGHTS=(
 	'defense|Under attack|urgent|rotating_light'
-	'offense|Attacking|high|crossed_swords'
+	'offense|Remote fight|high|crossed_swords'
 )
 check_fights() {
 	[ -n "$TOKEN" ] || return 0
@@ -112,7 +112,7 @@ check_fights() {
 		IFS='|' read -r _ title _ _ <<< "$(printf '%s\n' "${FIGHTS[@]}" | grep "^$kind|")"
 		push "$title over: $room" "Lasted $(( ($(date +%s) - since) / 60 )) min. Strategist will review." -H 'Tags: white_check_mark'
 		gh issue create -R "$QUEUE" --label strategy --title "Post-mortem: $kind in $room" \
-			--body "$title in $room from $(date -Is -d "@$since") to $(date -Is). Players: $players. Peak strength at start: $strength (defense: 2 normal, 3 strong, 4 deadly; offense: our combat creeps). Live branch: $(active_branch)." >/dev/null
+			--body "$title in $room from $(date -Is -d "@$since") to $(date -Is). Players: $players. Peak strength at start: $strength (defense: 2 normal, 3 strong, 4 deadly; offense: our creeps involved). Live branch: $(active_branch)." >/dev/null
 	done < "$STATE/ops/fights"
 }
 
