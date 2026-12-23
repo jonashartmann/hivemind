@@ -30,6 +30,9 @@ const settings: SettingsObject = {
 	// If true, any player that is not declared to be your ally will be treated
 	// as an enemy, rather than neutral, and actively harrassed.
 	treatNonAlliesAsEnemies: false,
+	// Rooms where our military creeps only fight armed creeps and invaders, and do
+	// not let enemies interrupt their travel.
+	avoidedRooms: [],
 
 	// Visualization:
 	// If true, lines representing connections in the bot's nav mesh will be drawn
