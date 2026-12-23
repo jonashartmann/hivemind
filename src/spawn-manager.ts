@@ -22,6 +22,7 @@ declare global {
 
 	interface SpawnOption {
 		role?: string;
+		unitType?: string;
 		priority: number;
 		weight: number;
 		preferClosestSpawn?: RoomPosition;
@@ -50,11 +51,15 @@ const roleNameMap = {
 	upgrader: 'U',
 };
 
+// Ticks of waiting between two log lines for the same room.
+const spawnWaitLogInterval = 100;
+
 const allDirections = [TOP, TOP_RIGHT, RIGHT, BOTTOM_RIGHT, BOTTOM, BOTTOM_LEFT, LEFT, TOP_LEFT];
 
 export default class SpawnManager {
 	roles: Record<string, SpawnRole>;
 	roomsWithIdleSpawns: Record<string, number>;
+	spawnWaits: Map<string, {since: number; lastLog: number}>;
 
 	/**
 	 * Creates a new SpawnManager instance.
@@ -62,6 +67,7 @@ export default class SpawnManager {
 	constructor() {
 		this.roles = {};
 		this.roomsWithIdleSpawns = {};
+		this.spawnWaits = new Map();
 	}
 
 	/**
@@ -121,7 +127,10 @@ export default class SpawnManager {
 		this.makeWayForSpawns(room, spawns);
 
 		const availableSpawns = this.filterAvailableSpawns(spawns);
-		if (availableSpawns.length === 0) return;
+		if (availableSpawns.length === 0) {
+			this.spawnWaits.delete(room.name);
+			return;
+		}
 
 		const options: SpawnOption[] = _.filter(
 			this.getAllSpawnOptions(room),
@@ -137,7 +146,10 @@ export default class SpawnManager {
 			},
 		);
 		const option = utilities.getBestOption(options);
-		if (!option) return;
+		if (!option) {
+			this.spawnWaits.delete(room.name);
+			return;
+		}
 
 		let spawn = _.sample(availableSpawns);
 		if (option.preferClosestSpawn) {
@@ -151,7 +163,11 @@ export default class SpawnManager {
 			}
 		}
 
-		if (!this.trySpawnCreep(room, spawn, option)) {
+		if (this.trySpawnCreep(room, spawn, option)) {
+			this.spawnWaits.delete(room.name);
+		}
+		else {
+			this.logSpawnWait(room, option);
 			_.each(availableSpawns, s => {
 				s.waiting = true;
 
@@ -180,6 +196,34 @@ export default class SpawnManager {
 		_.each(spawns, spawn => {
 			spawn.numSpawnOptions = _.size(options);
 		});
+	}
+
+	/**
+	 * Regularly logs which spawn option a room has been waiting for.
+	 *
+	 * @param {Room} room
+	 *   The room that could not spawn.
+	 * @param {Object} option
+	 *   The spawn option that could not be spawned.
+	 */
+	logSpawnWait(room: Room, option: SpawnOption) {
+		const wait = this.spawnWaits.get(room.name) || {since: Game.time, lastLog: Game.time};
+		this.spawnWaits.set(room.name, wait);
+		if (Game.time - wait.lastLog < spawnWaitLogInterval) return;
+
+		wait.lastLog = Game.time;
+		const body = this.roles[option.role].getCreepBody(room, option);
+		const cost = _.sum(body, part => BODYPART_COST[part]);
+		hivemind.log('creeps', room.name).info(
+			'Waiting to spawn:',
+			`role=${option.role}`,
+			`unitType=${option.unitType || '-'}`,
+			`priority=${option.priority}`,
+			`cost=${cost}`,
+			`energy=${String(room.energyAvailable)}/${String(room.energyCapacityAvailable)}`,
+			`effectiveEnergy=${String(room.getEffectiveAvailableEnergy())}`,
+			`ticksWaited=${Game.time - wait.since}`,
+		);
 	}
 
 	/**
