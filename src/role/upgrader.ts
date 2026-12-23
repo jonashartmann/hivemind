@@ -3,7 +3,6 @@ UPGRADE_CONTROLLER_POWER */
 
 import balancer from 'excess-energy-balancer';
 import cache from 'utils/cache';
-import container from 'utils/container';
 import Role from 'role/role';
 import TransporterRole from 'role/transporter';
 
@@ -103,14 +102,6 @@ export default class UpgraderRole extends Role {
 				if (controller.level == 8 && result == OK) {
 					const amount = Math.min(creep.store[RESOURCE_ENERGY], creep.getActiveBodyparts(WORK) * UPGRADE_CONTROLLER_POWER);
 					balancer.recordGplEnergy(amount);
-				}
-
-				const roomSignManager = container.get('RoomSignManager');
-				if (roomSignManager.shouldSign(creep.room.name)) {
-					creep.say('🖊️');
-					creep.whenInRange(1, controller, () => {
-						creep.signController(controller, roomSignManager.getExpectedSign(creep.room.name));
-					});
 				}
 			});
 		}
