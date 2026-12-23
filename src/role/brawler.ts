@@ -377,7 +377,11 @@ export default class BrawlerRole extends Role {
 			}
 
 			let enemiesNearby = false;
-			if (creep.getActiveBodyparts(ATTACK) || creep.getActiveBodyparts(RANGED_ATTACK) || creep.getActiveBodyparts(HEAL)) {
+			// Avoided rooms are only passed through, we just shoot back on the way.
+			if (
+				!hivemind.settings.get('avoidedRooms').includes(creep.room.name)
+				&& (creep.getActiveBodyparts(ATTACK) || creep.getActiveBodyparts(RANGED_ATTACK) || creep.getActiveBodyparts(HEAL))
+			) {
 				// Check for enemies and interrupt move accordingly.
 				_.each(creep.room.enemyCreeps, (hostiles, owner) => {
 					if (hivemind.relations.isAlly(owner)) return null;

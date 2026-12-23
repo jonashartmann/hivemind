@@ -241,7 +241,9 @@ export default class CombatManager {
 		const availableOwnedTargets = _.filter(availableTargets, target => ('owner' in target) && target?.owner?.username);
 
 		if (creep.getActiveBodyparts(RANGED_ATTACK) > 0) {
-			if (availableOwnedTargets.length >= 2 && this.determineMassAttackDamage(creep, availableOwnedTargets) > RANGED_ATTACK_POWER) {
+			// Mass attacks would also hit harmless bystanders in avoided rooms.
+			const allowMassAttack = !hivemind.settings.get('avoidedRooms').includes(creep.room.name);
+			if (allowMassAttack && availableOwnedTargets.length >= 2 && this.determineMassAttackDamage(creep, availableOwnedTargets) > RANGED_ATTACK_POWER) {
 				// @todo Ideally, even involve score from `scoreTargets()`.
 				creep.rangedMassAttack();
 				this.hasRangedAttacked = true;
@@ -271,12 +273,21 @@ export default class CombatManager {
 	private getNearbyTargets(creep: Creep): AttackTarget[] {
 		const availableTargets: AttackTarget[] = [];
 		const maxRange = this.getMaxAttackRange(creep);
+		// In avoided rooms, only fight armed creeps and invaders.
+		const isAvoided = hivemind.settings.get('avoidedRooms').includes(creep.room.name);
 
 		for (const enemyName in creep.room.enemyCreeps) {
 			if (hivemind.relations.isAlly(enemyName)) continue;
 
 			for (const target of creep.room.enemyCreeps[enemyName]) {
 				if (creep.pos.getRangeTo(target) > maxRange) continue;
+				if (
+					isAvoided
+					&& enemyName !== 'Invader'
+					&& enemyName !== 'Source Keeper'
+					&& target.getActiveBodyparts(ATTACK) === 0
+					&& target.getActiveBodyparts(RANGED_ATTACK) === 0
+				) continue;
 
 				availableTargets.push(target);
 			}
@@ -294,6 +305,7 @@ export default class CombatManager {
 			if (!structure.hits) continue;
 			if ('owner' in structure && hivemind.relations.isAlly(structure.owner?.username)) continue;
 			if (!('owner' in structure) && isMyRoom) continue;
+			if (isAvoided && !('owner' in structure && structure.owner?.username === 'Invader')) continue;
 
 			availableTargets.push(structure);
 		}

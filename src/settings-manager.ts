@@ -9,6 +9,7 @@ declare global {
 		allowSellingOps: boolean;
 		allowSellingPower: boolean;
 		automaticallyUpgradePowerCreeps: boolean;
+		avoidedRooms: string[];
 		constructFactories: boolean;
 		constructLabs: boolean;
 		constructNukers: boolean;

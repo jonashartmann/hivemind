@@ -2,8 +2,8 @@
 // worktree and release build runs the same configuration.
 
 // Rooms we do not remote-mine or expand into (hivemind-queue#23, #37).
-const avoidRooms = new Set(['E52S44', 'E52S46']);
-const allowRoom = (roomName: string) => !avoidRooms.has(roomName);
+const avoidedRooms = ['E52S44', 'E52S46'];
+const allowRoom = (roomName: string) => !avoidedRooms.includes(roomName);
 
 const settings: Partial<SettingsObject> = {
 	remoteMiningCheckInterval: 50,
@@ -14,6 +14,7 @@ const settings: Partial<SettingsObject> = {
 	visualizeSpawnQueue: false,
 	maxRoomPrioritizationCpuPerTick: 10,
 	maxExpansionCpuPerTick: 10,
+	avoidedRooms,
 	remoteMineRoomFilter: allowRoom,
 	expansionRoomFilter: allowRoom,
 };
