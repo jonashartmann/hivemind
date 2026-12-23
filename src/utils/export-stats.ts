@@ -17,7 +17,7 @@ declare global {
 		rooms: Record<string, {rcl: number; progress: number; progressTotal: number; energyAvailable: number; energyCapacity: number; storedEnergy: number}>;
 		processes: Record<string, number>;
 		// Fights seen in the last FIGHT_MEMORY ticks, so a once-a-minute poll does not miss short raids.
-		// defense: our rooms with player attackers (strength >= 2); offense: foreign-owned rooms with our combat creeps.
+		// defense: our rooms with player attackers (strength >= 2); offense: rooms outside ours where our creeps damaged another player's creeps or structures last tick.
 		fights?: {
 			defense: Record<string, Fight>;
 			offense: Record<string, Fight>;
@@ -29,7 +29,34 @@ declare global {
 }
 
 const FIGHT_MEMORY = 100;
-const COMBAT_PARTS = new Set<BodyPartConstant>([ATTACK, RANGED_ATTACK]);
+const COMBAT_PARTS = new Set<BodyPartConstant>([ATTACK, RANGED_ATTACK, CLAIM]);
+const NPCS = new Set(['Invader', 'Source Keeper']);
+
+// Players our creeps attacked in this room last tick (event log), and how many of our creeps did it.
+function attacksBy(room: Room): Sighting | null {
+	const attackers = new Set<string>();
+	const players = new Set<string>();
+	for (const event of room.getEventLog()) {
+		if (event.event !== EVENT_ATTACK && event.event !== EVENT_ATTACK_CONTROLLER) continue;
+		// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- tsc needs it: event ids are plain strings
+		if (!Game.getObjectById(event.objectId as Id<Creep>)?.my) continue;
+
+		// Ponytail: a target killed by the hit is gone and not counted; its earlier hits were.
+		const target = event.event === EVENT_ATTACK
+			// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- see above
+			? Game.getObjectById(event.data.targetId as Id<Creep | OwnedStructure>)
+			: room.controller;
+		const owner = target instanceof StructureController
+			? (target.owner?.username ?? target.reservation?.username)
+			: target?.owner?.username;
+		if (!owner || NPCS.has(owner) || target?.my) continue;
+
+		attackers.add(event.objectId);
+		players.add(owner);
+	}
+
+	return attackers.size > 0 ? {strength: attackers.size, players: [...players]} : null;
+}
 
 function remember(previous: Record<string, Fight> | undefined, current: Record<string, Sighting>): Record<string, Fight> {
 	const result: Record<string, Fight> = {};
@@ -58,14 +85,16 @@ export default function exportStats() {
 
 	const defense: Record<string, Sighting> = {};
 	const offense: Record<string, Sighting> = {};
+	// Only rooms outside ours where we have creeps able to attack: the event log costs CPU.
+	const combatRooms = new Set<Room>();
 	for (const creep of Object.values(Game.creeps)) {
-		const owner = creep.room.controller?.owner?.username ?? creep.room.controller?.reservation?.username;
-		if (!owner || owner === creep.owner.username || owner === 'Invader' || creep.room.controller?.my) continue;
-		if (!creep.body.some(part => COMBAT_PARTS.has(part.type))) continue;
+		if (creep.room.controller?.my) continue;
+		if (creep.memory.role === 'dismantler' || creep.body.some(part => COMBAT_PARTS.has(part.type))) combatRooms.add(creep.room);
+	}
 
-		const fight = offense[creep.room.name] ?? (offense[creep.room.name] = {strength: 0, players: [owner]});
-		// Ponytail: offense strength = our combat creep count in the room.
-		fight.strength++;
+	for (const room of combatRooms) {
+		const attacks = attacksBy(room);
+		if (attacks) offense[room.name] = attacks;
 	}
 
 	const rooms: BotStats['rooms'] = {};
