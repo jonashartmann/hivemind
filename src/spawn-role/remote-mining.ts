@@ -21,6 +21,18 @@ import {getHaulerEnergyLimit} from 'utils/hauler-energy';
 import stats from 'utils/stats';
 import cache from 'utils/cache';
 import { getUsername } from 'utils/account';
+import {isProtectedRoom} from 'utils/safe-room';
+
+declare global {
+	interface RoomMemory {
+		// Spawn time of remote creeps spawned while enemies were in the room.
+		remoteSafeModeSpawns?: Record<string, number>;
+	}
+}
+
+// Losing this many of those creeps early means enemies wait outside an exit.
+const MAX_SAFE_MODE_LOSSES = 3;
+const SAFE_MODE_LOSS_MEMORY = 1000;
 
 interface BuilderSpawnOption extends SpawnOption {
 	unitType: 'builder';
@@ -67,7 +79,9 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 		return this.cacheEmptySpawnOptionsFor(room, 10, () => {
 			// @todo Don't stop remote mining if enemies are present.
 			// Instead, check and only spawn these creeps for safe exits.
-			if (room.defense.getEnemyStrength() >= ENEMY_STRENGTH_NORMAL) return [];
+			// Safe mode makes enemies in our room harmless, so we keep spawning then.
+			if (room.defense.getEnemyStrength() >= ENEMY_STRENGTH_NORMAL
+				&& (!isProtectedRoom(room.name) || this.countSafeModeLosses(room) >= MAX_SAFE_MODE_LOSSES)) return [];
 
 			// If we want to move a misplaced spawn, we need to stop spawning for a bit to focus on that.
 			if (room.roomManager?.isMovingMisplacedSpawn()) return [];
@@ -101,6 +115,21 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 
 			return options;
 		});
+	}
+
+	/**
+	 * Counts recently spawned creeps that died while enemies were in the room.
+	 */
+	countSafeModeLosses(room: Room): number {
+		const spawns = room.memory.remoteSafeModeSpawns;
+		let losses = 0;
+		for (const name in spawns) {
+			// eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+			if (Game.time - spawns[name] >= SAFE_MODE_LOSS_MEMORY) delete spawns[name];
+			else if (!Game.creeps[name]) losses++;
+		}
+
+		return losses;
 	}
 
 	registerPotentiallyActiveSource(room:Room, position: RoomPosition) {
@@ -613,7 +642,13 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 	 * @param {string} name
 	 *   The name of the new creep.
 	 */
-	onSpawn(room: Room, option: RemoteMiningSpawnOption, body: BodyPartConstant[]) {
+	onSpawn(room: Room, option: RemoteMiningSpawnOption, body: BodyPartConstant[], name: string) {
+		// Claimers live only 600 ticks, so they would always count as lost.
+		if (option.unitType !== 'claimer' && room.defense.getEnemyStrength() >= ENEMY_STRENGTH_NORMAL) {
+			room.memory.remoteSafeModeSpawns ||= {};
+			room.memory.remoteSafeModeSpawns[name] = Game.time;
+		}
+
 		// @todo Also count cost of sk killer creeps.
 		if (!('targetPos' in option)) return;
 
