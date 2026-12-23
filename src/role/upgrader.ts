@@ -6,6 +6,8 @@ import cache from 'utils/cache';
 import Role from 'role/role';
 import TransporterRole from 'role/transporter';
 
+const CONTROLLER_SIGN = 'A swarm is a sentient beast';
+
 declare global {
 	interface UpgraderCreep extends Creep {
 		memory: UpgraderCreepMemory;
@@ -15,6 +17,10 @@ declare global {
 	interface UpgraderCreepMemory extends CreepMemory {
 		role: 'upgrader';
 		upgrading?: boolean;
+	}
+
+	interface RoomMemory {
+		signed?: string;
 	}
 
 	interface UpgraderCreepHeapMemory extends CreepHeapMemory {
@@ -102,6 +108,13 @@ export default class UpgraderRole extends Role {
 				if (controller.level == 8 && result == OK) {
 					const amount = Math.min(creep.store[RESOURCE_ENERGY], creep.getActiveBodyparts(WORK) * UPGRADE_CONTROLLER_POWER);
 					balancer.recordGplEnergy(amount);
+				}
+
+				// Sign once. A server (novice area) sign hides ours, so remember it instead of comparing text.
+				if (creep.room.memory.signed !== CONTROLLER_SIGN) {
+					creep.whenInRange(1, controller, () => {
+						if (creep.signController(controller, CONTROLLER_SIGN) === OK) creep.room.memory.signed = CONTROLLER_SIGN;
+					});
 				}
 			});
 		}
