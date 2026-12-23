@@ -112,7 +112,7 @@ check_fights() {
 		IFS='|' read -r _ title _ _ <<< "$(printf '%s\n' "${FIGHTS[@]}" | grep "^$kind|")"
 		push "$title over: $room" "Lasted $(( ($(date +%s) - since) / 60 )) min. Strategist will review." -H 'Tags: white_check_mark'
 		gh issue create -R "$QUEUE" --label strategy --title "Post-mortem: $kind in $room" \
-			--body "$title in $room from $(date -Is -d "@$since") to $(date -Is). Players: $players. Peak strength at start: $strength (defense: 2 normal, 3 strong, 4 deadly; offense: our combat creeps). Live branch: $(active_branch)." >/dev/null
+			--body "$title in $room from $(date -Is -d "@$since") to $(date -Is). Players: $players. Peak strength at start: $strength (defense: 2 normal, 3 strong, 4 deadly; offense: how many of our creeps hit them). Live branch: $(active_branch)." >/dev/null
 	done < "$STATE/ops/fights"
 }
 
