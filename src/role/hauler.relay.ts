@@ -11,6 +11,7 @@ import RemoteMiningOperation from 'operation/remote-mining';
 import Role from 'role/role';
 import {encodePosition, decodePosition, serializePositionPath} from 'utils/serialization';
 import {getResourcesIn} from 'utils/store';
+import {needsSpawnEnergyReserve} from 'utils/spawn-energy-reserve';
 import cache from 'utils/cache';
 import Operation from 'operation/operation';
 
@@ -188,8 +189,9 @@ export default class RelayHaulerRole extends Role {
 
 		// Transfer energy to nearby mine builders.
 		if (creep.store.getUsedCapacity(RESOURCE_ENERGY) > 0) {
+			const workerRoles = this.getWorkerRolesToSupply(creep);
 			const creeps = creep.pos.findInRange(FIND_MY_CREEPS, 1, {
-				filter: creep => ['builder', 'builder.remote', 'builder.mines', 'upgrader'].includes(creep.memory.role) && creep.store.getFreeCapacity(RESOURCE_ENERGY) > creep.store.getCapacity() / 3,
+				filter: creep => workerRoles.includes(creep.memory.role) && creep.store.getFreeCapacity(RESOURCE_ENERGY) > creep.store.getCapacity() / 3,
 			});
 			if (creeps.length > 0) {
 				creep.transfer(_.sample(creeps), RESOURCE_ENERGY);
@@ -295,13 +297,23 @@ export default class RelayHaulerRole extends Role {
 			return;
 		}
 
+		const workerRoles = this.getWorkerRolesToSupply(creep);
 		const creeps = creep.pos.findInRange(FIND_MY_CREEPS, 1, {
-			filter: creep => ['builder', 'builder.remote', 'builder.mines', 'upgrader'].includes(creep.memory.role) && creep.store.getFreeCapacity(RESOURCE_ENERGY) > 0,
+			filter: creep => workerRoles.includes(creep.memory.role) && creep.store.getFreeCapacity(RESOURCE_ENERGY) > 0,
 		});
 
 		if (creeps.length > 0) {
 			creep.transfer(_.sample(creeps), RESOURCE_ENERGY);
 		}
+	}
+
+	getWorkerRolesToSupply(creep: RelayHaulerCreep): string[] {
+		// In the home room, spawn and extensions may have priority over workers.
+		if (creep.room.name === creep.memory.sourceRoom && needsSpawnEnergyReserve(creep.room)) {
+			return ['builder.remote', 'builder.mines'];
+		}
+
+		return ['builder', 'builder.remote', 'builder.mines', 'upgrader'];
 	}
 
 	dropResources(creep: RelayHaulerCreep) {

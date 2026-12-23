@@ -1,6 +1,7 @@
 import TaskProvider from 'dispatcher/task-provider';
 import { ENEMY_STRENGTH_NONE } from 'room-defense';
 import { getDangerMatrix } from 'utils/cost-matrix';
+import {needsSpawnEnergyReserve} from 'utils/spawn-energy-reserve';
 
 interface DropSourceTask extends ResourceSourceTask {
 	type: 'drop';
@@ -44,8 +45,10 @@ export default class DropSource extends TaskProvider<DropSourceTask, ResourceSou
 		});
 
 		for (const resource of resources) {
-			if (context.resourceType && context.resourceType !== resource.resourceType) return;
+			if (context.resourceType && context.resourceType !== resource.resourceType) continue;
+			if (this.isReservedForSpawn(creep, resource)) continue;
 
+			const isSpawnReserve = creep.memory.role === 'transporter' && this.isSpawnReservePile(creep, resource);
 			const option: DropSourceTask = {
 				priority: 4,
 				weight: resource.amount / (resource.resourceType === RESOURCE_ENERGY ? 100 : 30), // @todo Also factor in distance.
@@ -58,11 +61,10 @@ export default class DropSource extends TaskProvider<DropSourceTask, ResourceSou
 				option.priority++;
 			}
 			else if (resource.resourceType === RESOURCE_ENERGY) {
-				// Get storage location, since that is a low priority source for transporters.
-				const storagePosition = creep.room.getStorageLocation();
-
-				if (storagePosition && resource.pos.x === storagePosition.x && resource.pos.y === storagePosition.y) {
-					option.priority = creep.memory.role === 'transporter' ? ((creep.room.storage || creep.room.terminal) ? 1 : 0) : 4;
+				// The storage location is a low priority source for transporters,
+				// unless spawn and extensions need that energy.
+				if (this.isOnStorageLocation(creep, resource)) {
+					option.priority = creep.memory.role === 'transporter' && !isSpawnReserve ? ((creep.room.storage || creep.room.terminal) ? 1 : 0) : 4;
 				}
 				else {
 					if (resource.amount < 100) option.priority--;
@@ -84,7 +86,7 @@ export default class DropSource extends TaskProvider<DropSourceTask, ResourceSou
 				continue;
 			}
 
-			if (resource.amount < creep.store.getCapacity() * 2) {
+			if (!isSpawnReserve && resource.amount < creep.store.getCapacity() * 2) {
 				// We only need to limit the number of creeps picking up resources if the amount is small.
 				option.priority -= this.room.getCreepsWithOrder('drop', resource.id).length * 2;
 			}
@@ -93,10 +95,30 @@ export default class DropSource extends TaskProvider<DropSourceTask, ResourceSou
 		}
 	}
 
+	private isOnStorageLocation(creep: Creep | PowerCreep, resource: Resource): boolean {
+		const storagePosition = creep.room.getStorageLocation();
+
+		return storagePosition && resource.pos.x === storagePosition.x && resource.pos.y === storagePosition.y;
+	}
+
+	private isSpawnReservePile(creep: Creep | PowerCreep, resource: Resource): boolean {
+		return resource.resourceType === RESOURCE_ENERGY
+			&& needsSpawnEnergyReserve(creep.room)
+			&& this.isOnStorageLocation(creep, resource);
+	}
+
+	// Workers leave the pile alone if spawn and extensions can use all of it.
+	private isReservedForSpawn(creep: Creep | PowerCreep, resource: Resource): boolean {
+		return ['builder', 'upgrader'].includes((creep as Creep).memory.role)
+			&& this.isSpawnReservePile(creep, resource)
+			&& resource.amount <= creep.room.energyCapacityAvailable - creep.room.energyAvailable;
+	}
+
 	isValid(task: DropSourceTask, context: ResourceSourceContext): boolean {
 		const resource = Game.getObjectById(task.target);
 		if (!resource) return false;
 		if (resource.amount === 0) return false;
+		if (this.isReservedForSpawn(context.creep, resource)) return false;
 		if (context.creep.store.getFreeCapacity(resource.resourceType) === 0) return false;
 		if (!this.isSafePosition(context.creep, resource.pos)) return false;
 
