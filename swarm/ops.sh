@@ -2,7 +2,8 @@
 # Trusted ops loop (no Claude). The only code that holds the Screeps token. Every minute:
 #   1. alerts: Prometheus checks -> incident issues + phone push
 #   2. rollback: an issue labelled `rollback` (set by the Operator) -> switch to the previous branch
-#   3. release: new merged work on master -> validate, upload, ask for approval on the phone
+#   3. release: new merged work on master -> validate (in the background), upload, ask for
+#      approval on the phone
 #   4. approval: the phone's Deploy button -> make the uploaded branch live
 # Usage: swarm/ops.sh            (loop, as hivemind-ops.service)
 #        swarm/ops.sh rollback   (manual emergency rollback)
@@ -160,8 +161,11 @@ tasks_in() { # tasks_in <sha> -> lines "N title"
 }
 
 # 3. Release: build validated master, upload to the inactive release branch, ask on the phone.
-check_release() {
-	local sha age cur target code map
+# Validation runs as a background child, so the other checks keep going; nothing else may touch
+# $WT meanwhile. Not kept on disk: a restart kills the child, and master is validated again.
+CHECK_PID='' CHECK_SHA=''
+start_check() {
+	local sha age
 	git -C "$REPO" fetch -q origin || return 0
 	sha=$(git -C "$REPO" rev-parse --short origin/master)
 	[ "$sha" = "$(cat "$STATE/ops/live-sha" 2>/dev/null)" ] && return 0
@@ -173,7 +177,15 @@ check_release() {
 
 	log "release $sha: validating"
 	if [ ! -d "$WT" ]; then git -C "$REPO" worktree add -q --detach "$WT" origin/master; else git -C "$WT" checkout -q --detach -f origin/master && git -C "$WT" clean -fdq; fi
-	if ! (cd "$WT" && npm ci --silent && ${RELEASE_CHECK:-npm run validate}) > "$STATE/ops/release-$sha.log" 2>&1; then
+	(cd "$WT" && npm ci --silent && ${RELEASE_CHECK:-npm run validate}) > "$STATE/ops/release-$sha.log" 2>&1 &
+	CHECK_PID=$! CHECK_SHA=$sha
+}
+check_release() {
+	local sha=$CHECK_SHA pid=$CHECK_PID cur target code map
+	if [ -z "$pid" ]; then start_check; return 0; fi
+	kill -0 "$pid" 2>/dev/null && return 0
+	CHECK_PID=''
+	if ! wait "$pid"; then
 		echo "$sha" > "$STATE/ops/pending-sha" # do not retry the same commit
 		gh issue create -R "$QUEUE" --label incident --title "Release $sha failed validation" \
 			--body "\`npm run validate\` failed on master $sha. Log: \`$STATE/ops/release-$sha.log\`" >/dev/null
@@ -262,6 +274,6 @@ check_approval() {
 if [ "${1:-}" = rollback ]; then rollback "Manual rollback"; exit; fi
 while true; do
 	check_alerts; check_fights; check_review; check_rollback; check_release; check_approval; track_spawn
-	[ -n "${ONCE:-}" ] && break
+	[ -n "${ONCE:-}" ] && [ -z "$CHECK_PID" ] && break # ONCE still finishes a started release
 	sleep "${POLL:-60}"
 done
