@@ -1,6 +1,6 @@
 /* global FIND_STRUCTURES FIND_MY_CONSTRUCTION_SITES STRUCTURE_SPAWN OK
 STRUCTURE_RAMPART STRUCTURE_WALL STRUCTURE_ROAD STRUCTURE_CONTAINER WORK
-UPGRADE_CONTROLLER_POWER RESOURCE_ENERGY */
+STRUCTURE_TOWER UPGRADE_CONTROLLER_POWER RESOURCE_ENERGY */
 
 import balancer from 'excess-energy-balancer';
 import cache from 'utils/cache';
@@ -539,6 +539,11 @@ export default class BuilderRole extends Role {
 				// Spawns have highest construction priority - we want to make
 				// sure moving a spawn always works out.
 				option.priority = 5;
+			}
+
+			if (target.structureType === STRUCTURE_TOWER) {
+				// A missing tower matters more than repairing ramparts.
+				option.priority = 7;
 			}
 
 			if (([STRUCTURE_ROAD, STRUCTURE_RAMPART, STRUCTURE_WALL, STRUCTURE_CONTAINER] as string[]).includes(target.structureType)) {

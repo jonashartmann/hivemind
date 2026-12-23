@@ -118,7 +118,15 @@ export default class RoomManager {
 			// @todo Actually we do still want to place construction sites for walls and ramparts.
 			this.featureFlags.reset();
 
-			if (!this.room.defense.getEnemyInfo().invaderOnly) return;
+			if (!this.room.defense.getEnemyInfo().invaderOnly) {
+				// Towers are needed most right now, so still place their sites.
+				if (this.room.controller.level >= 3) {
+					this.initializeStructureInformation();
+					this.buildPlannedTowers();
+				}
+
+				return;
+			}
 		}
 
 		// Figure out if rcl has changed and we need to build some new structures.
@@ -440,6 +448,10 @@ export default class RoomManager {
 
 	manageTowers() {
 		this.removeUnplannedStructures('tower', STRUCTURE_TOWER, 1);
+		this.buildPlannedTowers();
+	}
+
+	buildPlannedTowers() {
 		const maxTowers = CONTROLLER_STRUCTURES[STRUCTURE_TOWER][this.room.controller.level];
 		for (let i = 0; i < maxTowers; i++) {
 			this.buildPlannedStructures(`tower.${i}`, STRUCTURE_TOWER, pos => this.roomPlanner.isPlannedLocation(pos, 'tower'));
