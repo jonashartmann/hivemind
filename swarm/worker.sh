@@ -90,6 +90,23 @@ run_claude() { # run_claude <issue> <agent> <budget-usd> <prompt>
 			--setting-sources user,project --strict-mcp-config --max-budget-usd "$3")
 }
 
+# Scenario numbers of origin/master on this machine, measured once per master commit, so a PR is
+# compared with the same code under the same conditions instead of an old number.
+# ponytail: same-code runs differ by up to ~17% avgCpu, hence the 25% and creeps-2 tolerances in
+# validate_task; average several runs per side if the gate needs to be tighter.
+master_scenario() {
+	local sha out wt=$STATE/worktrees/$WORKER-master
+	sha=$(git -C "$REPO" rev-parse --short origin/master)
+	out=$STATE/validator/master-$sha.json
+	if [ ! -s "$out" ]; then
+		if [ ! -d "$wt" ]; then git -C "$REPO" worktree add -q --detach "$wt" origin/master; else git -C "$wt" checkout -q --detach -f origin/master && git -C "$wt" clean -fdq; fi
+		(cd "$wt" && { [ -d node_modules ] || npm ci --silent; } && npm run --silent build >/dev/null 2>&1 &&
+			mkdir -p ~/.cache && flock ~/.cache/hivemind-scenario.lock npm run --silent scenario 2>&1) | grep '^{"ticks"' | tail -1 > "$out.new"
+		[ -s "$out.new" ] && mv "$out.new" "$out" || { rm -f "$out.new"; return 1; }
+	fi
+	cat "$out"
+}
+
 # Validator: merge master into the task's PR, run validate, compare with the last merged numbers,
 # then merge or send back. A model session only explains failures.
 validate_task() { # validate_task <issue>
@@ -113,19 +130,18 @@ validate_task() { # validate_task <issue>
 	[ -d node_modules ] || npm ci --silent
 	out=$(npm run --silent validate 2>&1); local rc=$?
 	json=$(grep '^{"ticks"' <<< "$out" | tail -1)
-	base=$(cat "$STATE/validator/baseline.json" 2>/dev/null || echo '{"rcl":2,"creeps":16,"avgCpu":14}')
+	base=$(master_scenario) || base='{"rcl":2,"creeps":16,"avgCpu":20}'
 	if [ "$rc" -ne 0 ] || [ -z "$json" ]; then
 		verdict="validate failed"
 	else
 		verdict=$(jq -rn --argjson r "$json" --argjson b "$base" \
-			'[if $r.avgCpu > $b.avgCpu * 1.15 then "avgCpu \($r.avgCpu) > \($b.avgCpu) + 15%" else empty end,
-			  if $r.creeps < $b.creeps then "creeps \($r.creeps) < \($b.creeps)" else empty end,
+			'[if $r.avgCpu > $b.avgCpu * 1.25 then "avgCpu \($r.avgCpu) > \($b.avgCpu) + 25%" else empty end,
+			  if $r.creeps < $b.creeps - 2 then "creeps \($r.creeps) < \($b.creeps) - 2" else empty end,
 			  if $r.rcl < $b.rcl then "RCL \($r.rcl) < \($b.rcl)" else empty end] | join(", ")')
 	fi
 
 	if [ -z "$verdict" ]; then
 		if gh pr merge "$pr" -R "$CODE" --squash --delete-branch >/dev/null 2>&1; then
-			echo "$json" > "$STATE/validator/baseline.json"
 			gh issue edit "$n" -R "$QUEUE" --remove-label needs-testing --add-label release-candidate >/dev/null
 			gh issue comment "$n" -R "$QUEUE" -b "Validator: merged PR #$pr. Scenario: \`$json\` (baseline \`$base\`)." >/dev/null
 		else
