@@ -50,6 +50,13 @@ claim() {
 	echo $$ > "$lock/pid"
 }
 
+# `gh issue list` searches a lagging index: a task handed off seconds ago can still show its old
+# label. `gh issue view` reads the issue itself, so confirm the label there after the lock.
+still_ours() {
+	gh issue view "$1" -R "$QUEUE" --json labels --jq '.labels | map(.name)' |
+		jq -e --arg pick "$PICK" '(index("blocked") | not) and any(.[]; IN($pick | split(" ")[]))' >/dev/null
+}
+
 release() {
 	gh issue edit "$1" -R "$QUEUE" --remove-label claimed >/dev/null 2>&1
 	rm -rf "$STATE/locks/$1"
@@ -147,7 +154,9 @@ while true; do
 
 	claimed=""
 	for n in $(jq -r '.[]' <<< "${issues:-[]}"); do
-		if claim "$n"; then claimed=$n; break; fi
+		claim "$n" || continue
+		if still_ours "$n"; then claimed=$n; break; fi
+		rm -rf "$STATE/locks/$n"
 	done
 	if [ -z "$claimed" ]; then sleep "$POLL"; continue; fi
 
