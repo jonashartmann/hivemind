@@ -86,9 +86,10 @@ FIGHTS=(
 	'defense|Under attack|urgent|rotating_light'
 	'offense|Attacking|high|crossed_swords'
 )
+FIGHT_GRACE=${FIGHT_GRACE:-1800} # pauses shorter than this are the same fight (no push, no post-mortem)
 check_fights() {
 	[ -n "$TOKEN" ] || return 0
-	local f kind title prio tag now room players strength since
+	local f kind title prio tag now room players strength since seen
 	# No fresh data (exporter down) must not look like every fight ending.
 	[ "$(curl -sG -m 10 "$PROM/api/v1/query" --data-urlencode 'query=up{job="screeps"}' | jq -r '.data.result[0].value[1] // 0')" = 1 ] || return 0
 	now=$(for f in "${FIGHTS[@]}"; do
@@ -97,22 +98,26 @@ check_fights() {
 			jq -r --arg k "$kind" '.data.result[] | "\($k) \(.metric.room) \(.value[1]) \(.metric.players)"' 2>/dev/null
 	done) || return 0
 	touch "$STATE/ops/fights"
-	while read -r kind room strength players; do # started
+	while read -r kind room strength players; do # started, or still going
 		[ -n "$kind" ] || continue
-		grep -q "^$kind $room " "$STATE/ops/fights" && continue
+		if grep -q "^$kind $room " "$STATE/ops/fights"; then
+			awk -v k="$kind" -v r="$room" -v t="$(date +%s)" '$1 == k && $2 == r {$6 = t} 1' "$STATE/ops/fights" > "$STATE/ops/fights.new" && mv "$STATE/ops/fights.new" "$STATE/ops/fights"
+			continue
+		fi
 		IFS='|' read -r _ title prio tag <<< "$(printf '%s\n' "${FIGHTS[@]}" | grep "^$kind|")"
-		echo "$kind $room $(date +%s) $strength ${players:--}" >> "$STATE/ops/fights"
+		echo "$kind $room $(date +%s) $strength ${players:--} $(date +%s)" >> "$STATE/ops/fights"
 		mark "$title: $room (${players:-unknown}, strength $strength)" fight
 		push "$title: $room" "Players: ${players:-unknown}. Strength $strength. Grafana: $GRAFANA" -H "Priority: $prio" -H "Tags: $tag"
 	done <<< "$now"
-	while read -r kind room since strength players; do # ended
+	while read -r kind room since strength players seen; do # ended: no hits for FIGHT_GRACE seconds
 		[ -n "$kind" ] || continue
 		grep -q "^$kind $room " <<< "$now" && continue
+		[ $(( $(date +%s) - ${seen:-$since} )) -lt "$FIGHT_GRACE" ] && continue
 		sed -i "/^$kind $room /d" "$STATE/ops/fights"
 		IFS='|' read -r _ title _ _ <<< "$(printf '%s\n' "${FIGHTS[@]}" | grep "^$kind|")"
-		push "$title over: $room" "Lasted $(( ($(date +%s) - since) / 60 )) min. Strategist will review." -H 'Tags: white_check_mark'
+		push "$title over: $room" "Lasted $(( (${seen:-$since} - since) / 60 )) min. Strategist will review." -H 'Tags: white_check_mark'
 		gh issue create -R "$QUEUE" --label strategy --title "Post-mortem: $kind in $room" \
-			--body "$title in $room from $(date -Is -d "@$since") to $(date -Is). Players: $players. Peak strength at start: $strength (defense: 2 normal, 3 strong, 4 deadly; offense: how many of our creeps hit them). Live branch: $(active_branch)." >/dev/null
+			--body "$title in $room from $(date -Is -d "@$since") to $(date -Is -d "@${seen:-$since}"). Players: $players. Peak strength at start: $strength (defense: 2 normal, 3 strong, 4 deadly; offense: how many of our creeps hit them). Live branch: $(active_branch)." >/dev/null
 	done < "$STATE/ops/fights"
 }
 
