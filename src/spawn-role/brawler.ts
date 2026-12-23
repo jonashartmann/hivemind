@@ -82,6 +82,13 @@ export default class BrawlerSpawnRole extends SpawnRole {
 			if (!operation) continue;
 			if (!operation.isUnderAttack() && !operation.hasInvaderCore()) continue;
 
+			// Don't send defenders against stronger players.
+			const hasStrongEnemy = operation.getRoomsOnPath().some(roomName => {
+				const enemies = Memory.rooms[roomName]?.enemies;
+				return enemies?.strongPlayer && enemies.expires > Game.time;
+			});
+			if (hasStrongEnemy) continue;
+
 			// Only do costly defense if we have enough energy.
 			if (operation.isUnderAttack() && room.getEffectiveAvailableEnergy() < 5_000) return;
 

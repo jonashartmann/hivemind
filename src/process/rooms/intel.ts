@@ -4,6 +4,7 @@ import cache from 'utils/cache';
 import Process from 'process/process';
 import hivemind from 'hivemind';
 import {getRoomIntel} from 'room-intel';
+import {mustNotProvoke} from 'utils/provocation';
 
 declare global {
 	interface RoomMemory {
@@ -18,6 +19,7 @@ declare global {
 		damage: number;
 		heal: number;
 		hasInvaderCore?: boolean;
+		strongPlayer?: boolean;
 	}
 }
 
@@ -58,6 +60,7 @@ export default class RoomIntelProcess extends Process {
 			let healCapacity = 0;
 			let damageCapacity = 0;
 			let hasInvaderCore = false;
+			let strongPlayer = false;
 
 			_.each(this.room.enemyCreeps, (hostiles, owner) => {
 				if (hivemind.relations.isAlly(owner)) return;
@@ -74,6 +77,7 @@ export default class RoomIntelProcess extends Process {
 						}
 
 						safe = false;
+						if (mustNotProvoke(owner, this.room)) strongPlayer = true;
 						lastSeen = Game.time;
 						healCapacity += creep.getHealCapacity(1);
 						damageCapacity += creep.getDamageCapacity(1);
@@ -108,6 +112,7 @@ export default class RoomIntelProcess extends Process {
 				damage: damageCapacity,
 				heal: healCapacity,
 				hasInvaderCore,
+				strongPlayer,
 			};
 		});
 

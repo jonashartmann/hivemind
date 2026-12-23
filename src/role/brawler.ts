@@ -13,6 +13,7 @@ import utilities from 'utilities';
 import {encodePosition, decodePosition, serializePositionPath, deserializePositionPath} from 'utils/serialization';
 import {getCostMatrix} from 'utils/cost-matrix';
 import {getUsername} from 'utils/account';
+import {mustNotProvoke, isProtectedStructure} from 'utils/provocation';
 import SquadManager from 'manager.squad';
 
 interface ControllerTargetOption extends WeightedOption {
@@ -232,6 +233,7 @@ export default class BrawlerRole extends Role {
 		if (enemies && enemies.length > 0) {
 			for (const enemy of enemies) {
 				if (hivemind.relations.isAlly(enemy.owner.username)) continue;
+				if (mustNotProvoke(enemy.owner.username, creep.room)) continue;
 
 				const option: HostileCreepTargetOption = {
 					priority: 4,
@@ -269,6 +271,8 @@ export default class BrawlerRole extends Role {
 		}
 
 		for (const structure of structures) {
+			if (isProtectedStructure(structure, creep.room)) continue;
+
 			const option: HostileStructureTargetOption = {
 				priority: encodePosition(structure.pos) === creep.memory.target ? 5 : 2,
 				weight: 0,
@@ -295,6 +299,8 @@ export default class BrawlerRole extends Role {
 			});
 
 			for (const structure of structures) {
+				if (isProtectedStructure(structure, creep.room)) continue;
+
 				const option: HostileStructureTargetOption = {
 					priority: 0,
 					weight: 0,
@@ -384,7 +390,7 @@ export default class BrawlerRole extends Role {
 			) {
 				// Check for enemies and interrupt move accordingly.
 				_.each(creep.room.enemyCreeps, (hostiles, owner) => {
-					if (hivemind.relations.isAlly(owner)) return null;
+					if (hivemind.relations.isAlly(owner) || mustNotProvoke(owner, creep.room)) return null;
 
 					_.each(hostiles, c => {
 						if (!c.isDangerous()) return null;
@@ -435,7 +441,7 @@ export default class BrawlerRole extends Role {
 
 		// Simple Room defenders. Look for enemies and engage.
 		for (const username in creep.room.enemyCreeps || {}) {
-			if (hivemind.relations.isAlly(username)) continue;
+			if (hivemind.relations.isAlly(username) || mustNotProvoke(username, creep.room)) continue;
 
 			const hostiles = creep.room.enemyCreeps[username];
 			creep.whenInRange(1, hostiles[0], () => {}, {allowDanger: true});

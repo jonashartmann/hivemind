@@ -13,13 +13,15 @@ Object.assign(globalThis, {
 	Memory: {},
 	_: {
 		filter: (list, predicate) => list.filter(predicate),
+		size: list => list.length,
 		each: (object, iteratee) => Object.entries(object).every(([key, value]) => iteratee(value, key) !== false),
 	},
 });
 
 const hivemind = {
 	settings: {get: () => ['W1N1']},
-	relations: {isAlly: () => false},
+	relations: {isAlly: () => false, isNpc: userName => userName === 'Invader'},
+	segmentMemory: {isReady: () => true},
 };
 let combatManager;
 
@@ -28,12 +30,27 @@ function load(path, stubs) {
 	const {outputText} = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020}});
 	const module = {exports: {}};
 	new Function('require', 'module', 'exports', outputText)(name => stubs[name] ?? {default: class {}}, module, module.exports);
-	return module.exports.default;
+	return module.exports;
 }
 
-const CombatManager = load('../src/creep/combat-manager.ts', {hivemind: {default: hivemind}});
-const BrawlerRole = load('../src/role/brawler.ts', {
+// `boss` owns an RCL 8 room, we only have RCL 6.
+Object.assign(globalThis, {Game: {time: 100, myRooms: [{controller: {level: 6}}], operationsByType: {mining: {}}, creepsByRole: {}}});
+const rooms = {boss: ['W5N5'], player: ['W6N6']};
+const playerIntel = {get: userName => ({getAllOwnedRooms: () => rooms[userName] ?? []})};
+const provocation = load('../src/utils/provocation.ts', {
 	hivemind: {default: hivemind},
+	'utils/cache': {default: {inHeap: (key, maxAge, generate) => generate()}},
+	'utils/container': {default: {get: () => playerIntel}},
+	'room-intel': {getRoomIntel: roomName => ({getRcl: () => (roomName === 'W5N5' ? 8 : 6)})},
+});
+
+const {default: CombatManager} = load('../src/creep/combat-manager.ts', {
+	hivemind: {default: hivemind},
+	'utils/provocation': provocation,
+});
+const {default: BrawlerRole} = load('../src/role/brawler.ts', {
+	hivemind: {default: hivemind},
+	'utils/provocation': provocation,
 	'utils/container': {default: {get: () => combatManager}},
 	'utils/serialization': {decodePosition: () => ({roomName: 'W9N9'})},
 });
@@ -41,6 +58,7 @@ const BrawlerRole = load('../src/role/brawler.ts', {
 const creepWith = (name, username, ...parts) => ({
 	name,
 	owner: {username},
+	body: parts.map(type => ({type})),
 	getActiveBodyparts: type => parts.filter(part => part === type).length,
 	isDangerous: () => parts.some(part => part !== 'work'),
 });
@@ -58,14 +76,14 @@ const creeps = [worker, claimer, healer, melee, ranged, invader];
 const structures = [tower, road, core];
 
 // A ranged creep with everything listed at range 1.
-function attacker(roomName, enemies, nearbyStructures = []) {
+function attacker(roomName, enemies, nearbyStructures = [], isMine = false) {
 	const calls = [];
 	const enemyCreeps = {};
 	for (const enemy of enemies) (enemyCreeps[enemy.owner.username] ||= []).push(enemy);
 
 	return {
 		calls,
-		room: {name: roomName, isMine: () => false, enemyCreeps},
+		room: {name: roomName, isMine: () => isMine, enemyCreeps},
 		pos: {getRangeTo: () => 1, findInRange: () => nearbyStructures},
 		getActiveBodyparts: type => (type === 'ranged_attack' ? 1 : 0),
 		rangedAttack: () => calls.push('rangedAttack'),
@@ -112,4 +130,80 @@ for (const enemy of [claimer, melee]) {
 			assert.deepEqual(creep.calls, [move]);
 		});
 	}
+}
+
+const bossWorker = creepWith('bossWorker', 'boss', 'work');
+const bossClaimer = creepWith('bossClaimer', 'boss', 'claim');
+const bossMelee = creepWith('bossMelee', 'boss', 'attack');
+const bossTower = {name: 'bossTower', hits: 1, owner: {username: 'boss'}};
+const boosted = creepWith('boosted', 'newcomer', 'work');
+boosted.body[0].boost = 'UH';
+
+const names = creep => new CombatManager().getNearbyTargets(creep).map(target => target.name).sort();
+
+test('only armed creeps of stronger players are targets outside our rooms', () => {
+	const creep = attacker('W2N2', [bossWorker, bossClaimer, bossMelee, boosted, worker], [bossTower]);
+	assert.deepEqual(names(creep), ['bossMelee', 'worker']);
+});
+
+test('everything of stronger players is a target in our rooms', () => {
+	const creep = attacker('W2N2', [bossWorker, bossMelee, boosted], [bossTower], true);
+	assert.deepEqual(names(creep), ['boosted', 'bossMelee', 'bossTower', 'bossWorker']);
+});
+
+test('no mass attack while a stronger player is in range', () => {
+	const manager = new CombatManager();
+	manager.getMostValuableTarget = (creep, targets) => targets[0];
+	const creep = attacker('W2N2', [melee, ranged, bossWorker]);
+	manager.manageCombatActions(creep);
+	assert.deepEqual(creep.calls, ['rangedAttack']);
+});
+
+for (const [isMine, move] of [[false, 'interRoomTravel'], [true, 'performKitingMovement']]) {
+	test(`brawler uses ${move} with a stronger player present, own room: ${isMine}`, () => {
+		const creep = attacker('W2N2', [bossMelee], [], isMine);
+		creep.memory = {target: 'W9N9'};
+		creep.pos.roomName = 'W2N2';
+		creep.isPartOfTrain = () => false;
+		creep.interRoomTravel = () => creep.calls.push('interRoomTravel');
+		combatManager = {
+			performKitingMovement: () => creep.calls.push('performKitingMovement'),
+			getMostValuableTarget: () => null,
+		};
+		new BrawlerRole().performMilitaryMove(creep);
+		assert.deepEqual(creep.calls, [move]);
+	});
+}
+
+const {default: BrawlerSpawnRole} = load('../src/spawn-role/brawler.ts', {
+	'utils/serialization': {encodePosition: position => position.roomName},
+});
+
+for (const [strongPlayer, count] of [[true, 0], [false, 1]]) {
+	test(`${count} remote defense spawn options with strongPlayer: ${strongPlayer}`, () => {
+		globalThis.RoomPosition = class {
+			constructor(x, y, roomName) {
+				this.roomName = roomName;
+			}
+		};
+		Memory.rooms = {W3N3: {enemies: {strongPlayer, expires: 200}}};
+		Game.operationsByType.mining['mine:W4N4'] = {
+			isUnderAttack: () => true,
+			hasInvaderCore: () => false,
+			needsDismantler: () => false,
+			isProfitable: () => true,
+			getTotalEnemyData: () => ({}),
+			getRoomsOnPath: () => ['W3N3', 'W4N4'],
+		};
+		const spawnRole = new BrawlerSpawnRole();
+		spawnRole.isActivelyUsedSource = () => true;
+		spawnRole.getDefenseCreepSize = () => 1;
+		const options = [];
+		spawnRole.getRemoteDefenseSpawnOptions({
+			memory: {},
+			getRemoteHarvestSourcePositions: () => [{roomName: 'W4N4'}],
+			getEffectiveAvailableEnergy: () => 10_000,
+		}, options);
+		assert.equal(options.length, count);
+	});
 }
