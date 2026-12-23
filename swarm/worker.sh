@@ -101,7 +101,7 @@ master_scenario() {
 	if [ ! -s "$out" ]; then
 		if [ ! -d "$wt" ]; then git -C "$REPO" worktree add -q --detach "$wt" origin/master; else git -C "$wt" checkout -q --detach -f origin/master && git -C "$wt" clean -fdq; fi
 		(cd "$wt" && { [ -d node_modules ] || npm ci --silent; } && npm run --silent build >/dev/null 2>&1 &&
-			mkdir -p ~/.cache && flock ~/.cache/hivemind-scenario.lock npm run --silent scenario 2>&1) | grep '^{"ticks"' | tail -1 > "$out.new"
+			npm run --silent scenario 2>&1) | grep '^{"ticks"' | tail -1 > "$out.new"
 		[ -s "$out.new" ] && mv "$out.new" "$out" || { rm -f "$out.new"; return 1; }
 	fi
 	cat "$out"
@@ -128,9 +128,12 @@ validate_task() { # validate_task <issue>
 		return 0
 	fi
 	[ -d node_modules ] || npm ci --silent
+	# Master and the PR run side by side: the wait is one scenario, not two.
+	master_scenario > "$STATE/validator/base-$n.json" 2>/dev/null & local master_pid=$!
 	out=$(npm run --silent validate 2>&1); local rc=$?
 	json=$(grep '^{"ticks"' <<< "$out" | tail -1)
-	base=$(master_scenario) || base='{"rcl":2,"creeps":16,"avgCpu":20}'
+	wait "$master_pid" && base=$(cat "$STATE/validator/base-$n.json") || base='{"rcl":2,"creeps":16,"avgCpu":20}'
+	rm -f "$STATE/validator/base-$n.json"
 	if [ "$rc" -ne 0 ] || [ -z "$json" ]; then
 		verdict="validate failed"
 	else

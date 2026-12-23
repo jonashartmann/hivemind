@@ -18,7 +18,7 @@ WT=$STATE/worktrees/release
 PROM=${PROM:-http://127.0.0.1:9090}
 GRAFANA=${GRAFANA:-http://127.0.0.1:3000}
 # RELEASE_CHECK="npm run build" skips the scenario for a one-off release (run by hand).
-QUIET=${QUIET:-900}   # wait until master has not changed for this long before releasing
+QUIET=${QUIET:-300}   # wait until master has not changed for this long before releasing
 mkdir -p "$STATE/ops"
 # shellcheck disable=SC1091
 source "$HOME/.nvm/nvm.sh" >/dev/null && nvm use 24 >/dev/null
@@ -191,6 +191,8 @@ check_release() {
 		--data-binary @"$STATE/ops/upload.json" >/dev/null || { log "upload failed"; return 0; }
 
 	echo "$sha $target $(date +%s)" > "$STATE/ops/pending"; echo "$sha" > "$STATE/ops/pending-sha"
+	# Share this master measurement with the validator, so it does not run master's scenario again.
+	mkdir -p "$STATE/validator" && grep '^{"ticks"' "$STATE/ops/release-$sha.log" | tail -1 > "$STATE/validator/master-$sha.json"
 	local tasks scenario
 	tasks=$(tasks_in "$sha" | sed 's/^/#/')
 	scenario=$(grep '^{"ticks"' "$STATE/ops/release-$sha.log" | tail -1)

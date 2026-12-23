@@ -1,20 +1,15 @@
 // Runs the validation steps with full output in validate.log and a short summary on stdout, so
 // agents do not read rollup warnings and scenario logs into their context. VERBOSE=1 streams all.
 import {spawnSync} from 'node:child_process';
-import {appendFileSync, mkdirSync, writeFileSync} from 'node:fs';
-import {homedir} from 'node:os';
+import {appendFileSync, writeFileSync} from 'node:fs';
 
 const steps = [
 	['typecheck', 'npm run typecheck'],
 	['lint', 'npm run lint:changed'],
 	['unit tests', 'node --test \'infra/exporter/*.test.mjs\' \'swarm/*.test.mjs\''],
 	['build', 'npm run build'],
-	// Scenario CPU is wall-clock time, so parallel runs (builders, validator, ops) inflate each
-	// other's avgCpu. One machine-wide lock makes them take turns.
-	// ponytail: one run at a time on this machine; a dedicated benchmark host if the queue grows long.
-	['scenario', `flock ${homedir()}/.cache/hivemind-scenario.lock npm run scenario`],
+	['scenario', 'npm run scenario'],
 ];
-mkdirSync(`${homedir()}/.cache`, {recursive: true});
 const log = 'validate.log';
 writeFileSync(log, '');
 
