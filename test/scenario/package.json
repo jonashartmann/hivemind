@@ -6,7 +6,7 @@
     "node": ">=22.9"
   },
   "scripts": {
-    "test": "node run.js"
+    "test": "node run.js && node boosted-attack.js"
   },
   "dependencies": {
     "screeps-server-mockup": "1.5.1"
