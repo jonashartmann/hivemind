@@ -87,8 +87,11 @@ export default class GuardianRole extends Role {
 				),
 				s => s.pos.getRangeTo(target.pos),
 			);
-			if (!ramparts.includes(closestRampart)) ramparts.push(closestRampart);
+			// `_.min()` of an empty list is `Infinity`, not a rampart.
+			if (_.isObject(closestRampart) && !ramparts.includes(closestRampart)) ramparts.push(closestRampart);
 		}
+
+		if (ramparts.length === 0) return undefined;
 
 		return _.min(ramparts, (s: StructureRampart) => s.pos.getRangeTo(creep.pos) / 2 + s.pos.getRangeTo(s.pos.findClosestByRange(FIND_HOSTILE_CREEPS, {
 			filter: filterEnemyCreeps,

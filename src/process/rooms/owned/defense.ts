@@ -5,6 +5,12 @@ import Process from 'process/process';
 import {ENEMY_STRENGTH_NONE, ENEMY_STRENGTH_NORMAL, EnemyStrength} from 'room-defense';
 import cache from 'utils/cache';
 
+// Early safe mode in unwinnable fights: how close enemies may get to our core
+// while ramparts are not sealed, and otherwise how many ticks of enemy damage
+// an attacked rampart needs to withstand.
+const EARLY_SAFE_MODE_RANGE = 8;
+const EARLY_SAFE_MODE_RAMPART_TICKS = 10;
+
 export default class RoomDefenseProcess extends Process {
 	room: Room;
 
@@ -155,21 +161,59 @@ export default class RoomDefenseProcess extends Process {
 		if (this.room.controller.safeMode) return;
 		if (this.room.controller.safeModeCooldown) return;
 		if (this.room.controller.safeModeAvailable === 0) return;
+		if ((this.room.myStructuresByType[STRUCTURE_SPAWN] || []).length === 0) return;
+
+		// `ERR_BUSY` is left to the fallback below, only that one may unclaim rooms.
+		if (this.isEarlySafeModeNeeded() && this.room.controller.activateSafeMode() === OK) {
+			this.notifySafeMode('early trigger');
+			return;
+		}
+
 		if (this.room.defense.getEnemyStrength() === ENEMY_STRENGTH_NONE) return;
 		if (this.room.defense.getEnemyStrength() < ENEMY_STRENGTH_NORMAL && Game.myRooms.length > 1) return;
 		if (this.room.defense.isWallIntact()) return;
-		if ((this.room.myStructuresByType[STRUCTURE_SPAWN] || []).length === 0) return;
 
 		this.room.visual.text('I might safemode soon!', 25, 25);
 		if (!this.isEnemyCloseToImportantStructures()) return;
 
 		const result = this.room.controller.activateSafeMode();
 		if (result === OK) {
-			Game.notify('🛡 Activated safe mode in room ' + this.room.name + '. ' + this.room.controller.safeModeAvailable + ' remaining.');
+			this.notifySafeMode('fallback');
 		}
 		else if (result === ERR_BUSY) {
 			this.abandonSafemodedRoomIfNecessary();
 		}
+	}
+
+	notifySafeMode(trigger: string) {
+		Game.notify(`🛡 Activated safe mode in room ${String(this.room.name)} (${trigger}). ${String(this.room.controller.safeModeAvailable)} remaining.`);
+	}
+
+	/**
+	 * Checks if safe mode should be activated before enemies reach anything, in
+	 * a fight we cannot win. The last charge is left for immediate danger.
+	 */
+	isEarlySafeModeNeeded(): boolean {
+		if (this.room.controller.safeModeAvailable < 2) return false;
+
+		// Look at live creeps, the fight assessment is cached for a few ticks.
+		const attackers = this.getHostileCreeps().filter(creep => creep.owner.username !== 'Invader' && creep.isDangerous());
+		if (attackers.length === 0 || this.room.defense.isFightWinnable()) return false;
+
+		if (!this.room.defense.isWallIntact()) {
+			const core: Structure[] = _.compact([this.room.controller, this.room.storage, ...(this.room.myStructuresByType[STRUCTURE_SPAWN] || [])] as Structure[]);
+			return attackers.some(creep => core.some(structure => structure.pos.getRangeTo(creep.pos) <= EARLY_SAFE_MODE_RANGE));
+		}
+
+		const minHits = EARLY_SAFE_MODE_RAMPART_TICKS * _.sum(attackers, creep => creep.getDamageCapacity(1));
+		const weakRamparts = _.filter(this.room.myStructuresByType[STRUCTURE_RAMPART], rampart => rampart.hits < minHits
+			&& this.room.roomPlanner?.isPlannedLocation(rampart.pos, 'rampart')
+			&& !this.room.roomPlanner.isPlannedLocation(rampart.pos, 'rampart.ramp'));
+
+		return attackers.some(creep => {
+			const range = creep.getActiveBodyparts(RANGED_ATTACK) > 0 ? 3 : 1;
+			return weakRamparts.some(rampart => rampart.pos.getRangeTo(creep.pos) <= range);
+		});
 	}
 
 	isEnemyCloseToImportantStructures(): boolean {
