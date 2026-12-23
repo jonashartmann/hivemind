@@ -184,15 +184,7 @@ export default class RoomDefense {
 	 *   4: Enemies are strong or numerous, and we need help from outside.
 	 */
 	getEnemyStrength(): EnemyStrength {
-		// Drop TTL to 1 on attack events so towers fire within 1 tick.
-		// ponytail: 1-tick cache prevents 30+ getEventLog() calls per tick when getEnemyStrength() is called from multiple sites.
-		const hasAttackEvent = cache.inHeap('hasAttackEvent:' + this.roomName, 1, () =>
-			this.room.getEventLog().some(
-				event => event.event === EVENT_ATTACK || event.event === EVENT_ATTACK_CONTROLLER,
-			),
-		);
-		const ttl = hasAttackEvent ? 1 : 5;
-		return cache.inHeap('getEnemyStrength:' + this.roomName, ttl, () => {
+		return cache.inHeap('getEnemyStrength:' + this.roomName, this.getAssessmentTtl(), () => {
 			const towerStrength = TOWER_POWER_ATTACK * (this.room.myStructuresByType[STRUCTURE_TOWER] || []).length / 2;
 
 			// Active defense is calculated as having 2 creeps
@@ -217,6 +209,67 @@ export default class RoomDefense {
 
 			return ENEMY_STRENGTH_DEADLY;
 		});
+	}
+
+	/**
+	 * Estimates whether we can beat the enemies currently in the room.
+	 *
+	 * @return {boolean}
+	 *   True if we out-damage their healing and can kill them before our
+	 *   ramparts (or, if not sealed, our defenders) are gone.
+	 */
+	isFightWinnable(): boolean {
+		return cache.inHeap('isFightWinnable:' + this.roomName, this.getAssessmentTtl(), () => {
+			const {attackStrength, invaderOnly} = this.getEnemyInfo();
+			if (attackStrength === 0 || invaderOnly) return true;
+
+			const enemies: Creep[] = [];
+			for (const userName in this.room.enemyCreeps) {
+				if (!hivemind.relations.isAlly(userName)) enemies.push(...this.room.enemyCreeps[userName]);
+			}
+
+			const towers = _.filter(this.room.myStructuresByType[STRUCTURE_TOWER], tower => tower.energy > 0 && tower.isOperational());
+			const spawns = _.filter(this.room.myStructuresByType[STRUCTURE_SPAWN], spawn => spawn.isOperational());
+			const defenders = _.filter(this.room.find(FIND_MY_CREEPS), creep => creep.getDamageCapacity(1) > 0);
+			// Each spawn can add one defender with equal attack and move parts.
+			const spawnedParts = Math.min(MAX_CREEP_SIZE / 2, Math.floor(this.room.energyCapacityAvailable / (Number(BODYPART_COST[ATTACK]) + Number(BODYPART_COST[MOVE]))));
+
+			const damage = (towers.length * TOWER_POWER_ATTACK / 2)
+				+ _.sum(defenders, creep => creep.getDamageCapacity(1))
+				+ (spawns.length * spawnedParts * ATTACK_POWER);
+			// Dismantling by WORK parts is not counted as enemy damage.
+			const enemyDamage = _.sum(enemies, creep => creep.getDamageCapacity(1));
+			const enemyHeal = _.sum(enemies, creep => creep.getHealCapacity(1));
+
+			const wallHits = this.getLowestWallStrength();
+			const stayingHits = wallHits > 0
+				? wallHits
+				: _.sum(defenders, creep => creep.getEffectiveHealth()) + (spawns.length * spawnedParts * 2 * 100);
+
+			// We focus one enemy at a time while all of them keep healing it.
+			let ticksToKill = 0;
+			for (const enemy of enemies) {
+				const damageDealt = enemy.getEffectiveDamage(damage);
+				if (damageDealt <= enemyHeal) return false;
+
+				// The ratio accounts for healing being worth more on boosted TOUGH.
+				ticksToKill += enemy.getEffectiveHealth() / (damage * (1 - (enemyHeal / damageDealt)));
+			}
+
+			return ticksToKill * enemyDamage <= stayingHits;
+		});
+	}
+
+	// Drops to 1 on attack events so towers fire within 1 tick.
+	private getAssessmentTtl(): number {
+		// The 1-tick cache prevents 30+ getEventLog() calls per tick from multiple call sites.
+		const hasAttackEvent = cache.inHeap('hasAttackEvent:' + this.roomName, 1, () =>
+			this.room.getEventLog().some(
+				event => event.event === EVENT_ATTACK || event.event === EVENT_ATTACK_CONTROLLER,
+			),
+		);
+
+		return hasAttackEvent ? 1 : 5;
 	}
 
 	getEnemyInfo() {
