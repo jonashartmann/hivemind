@@ -12,6 +12,7 @@ import {decodePosition, encodePosition} from 'utils/serialization';
 import {getCostMatrix} from 'utils/cost-matrix';
 import {getRoomIntel} from 'room-intel';
 import {getUsername} from 'utils/account';
+import {isProtectedRoom} from 'utils/safe-room';
 import {packPosList, unpackPosList} from 'utils/packrat';
 
 declare global {
@@ -201,6 +202,8 @@ export default class RemoteMiningOperation extends Operation {
 					if (checkedRooms[pos.roomName]) continue;
 
 					checkedRooms[pos.roomName] = true;
+					if (isProtectedRoom(pos.roomName)) continue;
+
 					const roomMemory = Memory.rooms[pos.roomName];
 					if (roomMemory?.enemies && !roomMemory.enemies.safe && roomMemory.enemies.expires > Game.time) return true;
 				}
@@ -228,7 +231,7 @@ export default class RemoteMiningOperation extends Operation {
 			// @todo Now that we're spawning defense for every room on the path,
 			// make sure brawlers actually move to threatened rooms.
 			const roomMemory = Memory.rooms[roomName];
-			if (!roomMemory?.enemies) continue;
+			if (!roomMemory?.enemies || isProtectedRoom(roomName)) continue;
 			if (roomMemory.enemies.hasInvaderCore) totalEnemyData.hasInvaderCore = true;
 			if (roomMemory.enemies.safe) continue;
 
