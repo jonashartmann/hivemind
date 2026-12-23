@@ -17,6 +17,7 @@ import SpawnRole from 'spawn-role/spawn-role';
 import {decodePosition, encodePosition} from 'utils/serialization';
 import {ENEMY_STRENGTH_NORMAL} from 'room-defense';
 import {getRoomIntel} from 'room-intel';
+import {getHaulerEnergyLimit} from 'utils/hauler-energy';
 import stats from 'utils/stats';
 import cache from 'utils/cache';
 import { getUsername } from 'utils/account';
@@ -41,6 +42,7 @@ interface HarvesterSpawnOption extends SpawnOption {
 interface HaulerSpawnOption extends SpawnOption {
 	unitType: 'hauler';
 	size: number;
+	isShort: boolean;
 }
 
 interface SkKillerSpawnOption extends SpawnOption {
@@ -150,7 +152,7 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 	}
 
 	addHaulerSpawnOptions(room: Room, options: RemoteMiningSpawnOption[], haulerDemand: number) {
-		const {currentCarryParts, maxHaulerSize} = cache.inObject(room, 'remoteMiningHaulerData', 1, () => {
+		const {currentCarryParts, maxHaulerSize, maximumNeededCarryParts} = cache.inObject(room, 'remoteMiningHaulerData', 1, () => {
 			// @todo Reduce needed carry parts to account for higher throughput with relays.
 			const maximumNeededCarryParts = this.getMaximumCarryParts(room);
 			const maxHaulerSize = this.getMaximumHaulerSize(room, maximumNeededCarryParts);
@@ -163,7 +165,7 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 			);
 			const currentCarryParts = _.sum(_.map(currentHaulers, creep => creep.getActiveBodyparts(CARRY)));
 
-			return {currentCarryParts, maxHaulerSize};
+			return {currentCarryParts, maxHaulerSize, maximumNeededCarryParts};
 		});
 
 		if (currentCarryParts >= haulerDemand) return;
@@ -171,6 +173,8 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 		options.push({
 			unitType: 'hauler',
 			size: maxHaulerSize,
+			isShort: room.controller.level >= 4 && !room.storage && !room.terminal
+				&& currentCarryParts < maximumNeededCarryParts / 2,
 			priority: 3,
 			weight: 0,
 		});
@@ -522,7 +526,7 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 			.setWeights({[CARRY]: 1})
 			.setPartLimit(CARRY, option.size)
 			.setMovementMode(hasRoads ? MOVEMENT_MODE_ROAD : MOVEMENT_MODE_PLAINS)
-			.setEnergyLimit(Math.min(room.energyCapacityAvailable, Math.max(room.energyCapacityAvailable * 0.9, room.energyAvailable)))
+			.setEnergyLimit(getHaulerEnergyLimit(room.energyCapacityAvailable, room.energyAvailable, option.isShort))
 			.build();
 	}
 
