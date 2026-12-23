@@ -49,13 +49,13 @@ export default class RemoteMinePrioritizer {
 				continue;
 			}
 
+			// Disregard rooms the user doesn't want harvested.
+			const roomFilter = settings.get('remoteMineRoomFilter');
+			if (roomFilter && !roomFilter(info.roomName)) continue;
+
 			sourceRooms[info.origin].current++;
 
 			if (availableHarvestRoomCount < maxAmount) {
-				// Disregard rooms the user doesn't want harvested.
-				const roomFilter = settings.get('remoteMineRoomFilter');
-				if (roomFilter && !roomFilter(info.roomName)) continue;
-
 				// Harvest from this room.
 				result.push(info.roomName);
 			}
