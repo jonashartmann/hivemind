@@ -3,6 +3,7 @@ import hivemind from 'hivemind';
 import utilities from 'utilities';
 import {getResourcesIn} from 'utils/store';
 import {handleMapArea} from 'utils/map';
+import {mustNotProvoke, isProtectedStructure} from 'utils/provocation';
 
 type AttackTarget = Creep | Structure;
 
@@ -80,6 +81,8 @@ export default class CombatManager {
 
 		const positions = this.getValidNeighboringPositions(creep.pos);
 		const enemyCreeps = this.getEnemyMilitaryCreeps(creep.room);
+		// There may be no target if everyone here is someone we don't provoke.
+		if (!target && !this.hasEnemyCreepsInFightingRange(creep, enemyCreeps)) return;
 
 		if (this.hasEnemyCreepsInFightingRange(creep, enemyCreeps)) {
 			const scoredPositions = this.scoreKitingPositions(creep, enemyCreeps, positions);
@@ -243,7 +246,7 @@ export default class CombatManager {
 		if (creep.getActiveBodyparts(RANGED_ATTACK) > 0) {
 			// Mass attacks would also hit harmless bystanders in avoided rooms.
 			const allowMassAttack = !hivemind.settings.get('avoidedRooms').includes(creep.room.name);
-			if (allowMassAttack && availableOwnedTargets.length >= 2 && this.determineMassAttackDamage(creep, availableOwnedTargets) > RANGED_ATTACK_POWER) {
+			if (allowMassAttack && availableOwnedTargets.length >= 2 && this.determineMassAttackDamage(creep, availableOwnedTargets) > RANGED_ATTACK_POWER && !this.wouldProvokeByMassAttack(creep)) {
 				// @todo Ideally, even involve score from `scoreTargets()`.
 				creep.rangedMassAttack();
 				this.hasRangedAttacked = true;
@@ -259,6 +262,11 @@ export default class CombatManager {
 			this.hasAttacked = true;
 			creep.attack(this.getMostValuableTarget(creep, availableTargets));
 		}
+	}
+
+	private wouldProvokeByMassAttack(creep: Creep): boolean {
+		return Object.entries(creep.room.enemyCreeps).some(([userName, enemies]) => mustNotProvoke(userName, creep.room) && enemies.some(c => creep.pos.getRangeTo(c) <= 3))
+			|| creep.pos.findInRange(FIND_STRUCTURES, 3).some(s => 'owner' in s && isProtectedStructure(s, creep.room));
 	}
 
 	private determineMassAttackDamage(creep: Creep, targets: AttackTarget[]): number {
@@ -279,12 +287,13 @@ export default class CombatManager {
 		for (const enemyName in creep.room.enemyCreeps) {
 			if (hivemind.relations.isAlly(enemyName)) continue;
 
+			const onlyArmed = (isAvoided && enemyName !== 'Invader' && enemyName !== 'Source Keeper')
+				|| mustNotProvoke(enemyName, creep.room);
+
 			for (const target of creep.room.enemyCreeps[enemyName]) {
 				if (creep.pos.getRangeTo(target) > maxRange) continue;
 				if (
-					isAvoided
-					&& enemyName !== 'Invader'
-					&& enemyName !== 'Source Keeper'
+					onlyArmed
 					&& target.getActiveBodyparts(ATTACK) === 0
 					&& target.getActiveBodyparts(RANGED_ATTACK) === 0
 				) continue;
@@ -306,6 +315,7 @@ export default class CombatManager {
 			if ('owner' in structure && hivemind.relations.isAlly(structure.owner?.username)) continue;
 			if (!('owner' in structure) && isMyRoom) continue;
 			if (isAvoided && !('owner' in structure && structure.owner?.username === 'Invader')) continue;
+			if (isProtectedStructure(structure, creep.room)) continue;
 
 			availableTargets.push(structure);
 		}
@@ -477,7 +487,7 @@ export default class CombatManager {
 
 		// Attack harvest / transport creeps, ideally those with energy in them.
 		for (const enemyName in room.enemyCreeps) {
-			if (hivemind.relations.isAlly(enemyName)) continue;
+			if (hivemind.relations.isAlly(enemyName) || mustNotProvoke(enemyName, room)) continue;
 
 			for (const target of room.enemyCreeps[enemyName]) {
 				// @todo Avoid military creeps that are too strong for us.
@@ -496,6 +506,7 @@ export default class CombatManager {
 			if (!structure.hits) continue;
 			if ('owner' in structure && hivemind.relations.isAlly(structure.owner?.username)) continue;
 			if (!('owner' in structure) && isMyRoom) continue;
+			if (isProtectedStructure(structure, room)) continue;
 
 			allTargets.push(structure);
 		}
