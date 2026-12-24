@@ -2,6 +2,7 @@ import RoomStatus from 'room/room-status';
 import settings from 'settings-manager';
 import SquadManager from 'manager.squad';
 import {getRoomIntel} from 'room-intel';
+import {isReservedByStrongerPlayer} from 'utils/provocation';
 
 interface HarvestRoomInfo {
 	roomName: string;
@@ -52,6 +53,7 @@ export default class RemoteMinePrioritizer {
 			// Disregard rooms the user doesn't want harvested.
 			const roomFilter = settings.get('remoteMineRoomFilter');
 			if (roomFilter && !roomFilter(info.roomName)) continue;
+			if (isReservedByStrongerPlayer(info.roomName)) continue;
 
 			sourceRooms[info.origin].current++;
 
