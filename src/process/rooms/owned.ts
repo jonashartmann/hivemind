@@ -12,6 +12,7 @@ import RoomSongsProcess from 'process/rooms/owned/songs';
 import RoomOperation from 'operation/room';
 import hivemind, {PROCESS_PRIORITY_LOW, PROCESS_PRIORITY_DEFAULT, PROCESS_PRIORITY_ALWAYS, PROCESS_PRIORITY_HIGH} from 'hivemind';
 import {timeCall} from 'utils/cpu';
+import {getRoomManagerInterval} from 'utils/room-manager-interval';
 
 declare global {
 	interface Memory {
@@ -70,7 +71,7 @@ export default class OwnedRoomProcess extends Process {
 				const prioritizeRoomManager = this.room.roomManager.shouldRunImmediately();
 				hivemind.runSubProcess('rooms_manager', () => {
 					hivemind.runProcess(this.room.name + '_manager', RoomManagerProcess, {
-						interval: prioritizeRoomManager ? 0 : 100,
+						interval: getRoomManagerInterval(this.room, prioritizeRoomManager),
 						room: this.room,
 						priority: prioritizeRoomManager ? PROCESS_PRIORITY_ALWAYS : PROCESS_PRIORITY_DEFAULT,
 					});
