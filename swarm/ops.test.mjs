@@ -22,6 +22,7 @@ esac`,
 	*/api/user/code*) echo "upload $(jq -r .branch "$STATE/ops/upload.json")" >> "$FIX/calls" ;;
 	*/api/user/world-status*) echo '{"status":"normal"}' ;;
 	*'query=up{job="screeps"}') echo '{"data":{"result":[{"value":[0,"1"]}]}}' ;;
+	*screeps_room_safe_mode_ticks*) cat "$FIX/safe-mode" 2>/dev/null || echo '{"data":{"result":[]}}' ;;
 	*query=*) echo '{"data":{"result":[]}}' ;;
 esac`,
 	// The slow release check: runs until the test creates $FIX/done (or 60 s pass).
@@ -127,4 +128,23 @@ test('ONCE=1 exits only after the upload', async t => {
 	ops.write('done', '');
 	await ops.until('the exit', () => ops.child.exitCode !== null);
 	assert.equal(ops.calls(uploads).length, 1);
+});
+
+const pushes = /ntfy\.invalid\/topic$/;
+const safeModeQueries = /screeps_room_safe_mode_ticks/;
+
+test('a room whose safe mode ends soon gets exactly one push', async t => {
+	const ops = startOps(t);
+	ops.write('safe-mode', '{"data":{"result":[{"metric":{"room":"W1N1"},"value":[0,"1500"]}]}}');
+	await ops.until('the push', () => ops.calls(pushes).length > 0);
+	const rounds = ops.calls(safeModeQueries).length;
+	await ops.until('3 more rounds', () => ops.calls(safeModeQueries).length >= rounds + 3);
+	assert.equal(ops.calls(pushes).length, 1);
+	assert.match(ops.calls(pushes)[0], /W1N1 -H Priority: urgent -d 1500 ticks left \(about 100 min\)/);
+});
+
+test('an empty safe mode result gives no push', async t => {
+	const ops = startOps(t);
+	await ops.until('3 rounds', () => ops.calls(safeModeQueries).length >= 3);
+	assert.equal(ops.calls(pushes).length, 0);
 });
