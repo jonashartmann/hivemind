@@ -22,6 +22,7 @@ import stats from 'utils/stats';
 import cache from 'utils/cache';
 import { getUsername } from 'utils/account';
 import {isProtectedRoom} from 'utils/safe-room';
+import {isReservedByStrongerPlayer} from 'utils/provocation';
 
 declare global {
 	interface RoomMemory {
@@ -322,6 +323,7 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 	addClaimerSpawnOptions(room: Room, options: RemoteMiningSpawnOption[], position: RoomPosition) {
 		const roomIntel = getRoomIntel(position.roomName);
 		if (!roomIntel.isClaimable()) return;
+		if (isReservedByStrongerPlayer(position.roomName)) return;
 
 		// Only spawn claimers if they can have 2 or more claim parts.
 		if (room.energyCapacityAvailable < 2 * (BODYPART_COST[CLAIM] + BODYPART_COST[MOVE])) {

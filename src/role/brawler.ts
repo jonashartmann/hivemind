@@ -13,7 +13,7 @@ import utilities from 'utilities';
 import {encodePosition, decodePosition, serializePositionPath, deserializePositionPath} from 'utils/serialization';
 import {getCostMatrix} from 'utils/cost-matrix';
 import {getUsername} from 'utils/account';
-import {mustNotProvoke, isProtectedStructure} from 'utils/provocation';
+import {mustNotProvoke, isProtectedStructure, mayAttackReservation} from 'utils/provocation';
 import SquadManager from 'manager.squad';
 
 interface ControllerTargetOption extends WeightedOption {
@@ -715,8 +715,7 @@ export default class BrawlerRole extends Role {
 				const targetPos = squad && squad.getTarget();
 				if (targetPos && targetPos.getRangeTo(target) === 0) {
 					if (target.reservation && target.reservation.username !== getUsername()) {
-						creep.attackController(target);
-						return true;
+						return this.attackReservation(creep, target);
 					}
 
 					if (creep.claimController(target) === OK) {
@@ -739,5 +738,15 @@ export default class BrawlerRole extends Role {
 		}
 
 		return false;
+	}
+
+	/**
+	 * Attacks another user's reservation, unless that would provoke them.
+	 */
+	attackReservation(creep: BrawlerCreep, target: StructureController): boolean {
+		if (!mayAttackReservation(target.reservation.username, creep.room)) return false;
+
+		creep.attackController(target);
+		return true;
 	}
 }

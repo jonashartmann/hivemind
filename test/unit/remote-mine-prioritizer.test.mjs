@@ -8,9 +8,11 @@ const source = readFileSync(new URL('../../src/empire/remote-mine-prioritizer.ts
 const {outputText} = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022}});
 
 let roomFilter = null;
+let strongReservation = null;
 const stubs = {
 	'settings-manager': {default: {get: () => roomFilter}},
 	'room-intel': {getRoomIntel: () => ({isSourceKeeperRoom: () => false})},
+	'utils/provocation': {isReservedByStrongerPlayer: roomName => roomName === strongReservation},
 };
 const module = {exports: {}};
 new Function('require', 'module', 'exports', outputText)(name => stubs[name], module, module.exports);
@@ -52,3 +54,10 @@ for (const [name, filter, rooms, maxRooms] of cases) {
 		assert.deepEqual(prioritizer.getRoomsToMine(20), {rooms, maxRooms});
 	});
 }
+
+test('a room reserved by a stronger player does not use a slot', () => {
+	roomFilter = null;
+	strongReservation = 'A';
+	assert.deepEqual(prioritizer.getRoomsToMine(20), {rooms: ['B', 'C', 'D', 'E'], maxRooms: 4});
+	strongReservation = null;
+});

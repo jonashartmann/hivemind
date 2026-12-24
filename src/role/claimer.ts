@@ -5,6 +5,7 @@ import Role from 'role/role';
 import {decodePosition} from 'utils/serialization';
 import {getUsername} from 'utils/account';
 import hivemind from 'hivemind';
+import {mayAttackReservation} from 'utils/provocation';
 
 declare global {
 	interface RoomMemory {
@@ -79,7 +80,10 @@ export default class ClaimerRole extends Role {
 
 		creep.whenInRange(1, target, () => {
 			if (target.owner || (target.reservation && target.reservation.username !== getUsername())) {
-				creep.attackController(target);
+				if (target.owner || mayAttackReservation(target.reservation.username, creep.room)) {
+					creep.attackController(target);
+				}
+
 				return;
 			}
 
@@ -117,7 +121,8 @@ export default class ClaimerRole extends Role {
 			};
 
 			if (creep.room.controller.reservation && creep.room.controller.reservation.username !== getUsername()) {
-				if (!hivemind.relations.isAlly(creep.room.controller.reservation.username)) {
+				const reserver = creep.room.controller.reservation.username;
+				if (!hivemind.relations.isAlly(reserver) && mayAttackReservation(reserver, creep.room)) {
 					creep.attackController(target);
 				}
 				return;

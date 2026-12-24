@@ -13,6 +13,7 @@ import SquadManager from 'manager.squad';
 import stats from 'utils/stats';
 import {getUsername} from 'utils/account';
 import {getRoomIntel} from 'room-intel';
+import {isReservedByStrongerPlayer} from 'utils/provocation';
 
 interface ExpansionTarget {
 	roomName: string;
@@ -176,7 +177,7 @@ export default class ExpandProcess extends Process {
 			if (expansionTargetScoringProgress.rooms[roomName]) continue;
 
 			const roomIntel = getRoomIntel(roomName);
-			if (roomIntel.isOwned()) continue;
+			if (roomIntel.isOwned() || isReservedByStrongerPlayer(roomName)) continue;
 
 			expansionTargetScoringProgress.rooms[roomName] = true;
 			const expansionScore = this.roomStatus.getExpansionScore(roomName) || 0;
@@ -324,6 +325,9 @@ export default class ExpandProcess extends Process {
 		// If a lot of time has passed after claiming, let the room fend for itself
 		// anyways, either it will be lost or fix itself.
 		if (this.memory.claimed && Game.time - this.memory.claimed > 20 * CREEP_LIFE_TIME) return true;
+
+		// A stronger player has reserved the room before we could claim it.
+		if (!this.memory.claimed && isReservedByStrongerPlayer(this.memory.currentTarget.roomName)) return true;
 
 		// If we lose control of the room, there's been a problem.
 		const room = Game.rooms[this.memory.currentTarget.roomName];
