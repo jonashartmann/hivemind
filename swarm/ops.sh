@@ -122,6 +122,20 @@ check_fights() {
 	done < "$STATE/ops/fights"
 }
 
+# Safe mode ends within 2 hours (1800 ticks) and the room cannot defend itself (a tower needs 10
+# energy to fire): one urgent push per safe mode. No incident, the Operator cannot fix this.
+check_safe_mode() {
+	[ -n "$TOKEN" ] || return 0
+	local room ticks
+	while read -r room ticks; do
+		[ -n "$room" ] || continue
+		[ -z "$(find "$STATE/ops/safe-mode-$room" -mmin -180 2>/dev/null)" ] || continue
+		touch "$STATE/ops/safe-mode-$room"
+		push "Safe mode ending: $room" "$ticks ticks left (about $((ticks / 15)) min). A tower is missing or empty, or the ramparts are not sealed." -H 'Priority: urgent'
+	done < <(curl -sG -m 10 "$PROM/api/v1/query" --data-urlencode 'query=(screeps_room_safe_mode_ticks > 0 < 1800) and on(room) (screeps_room_tower_energy_min < 10 or screeps_room_ramparts_sealed == 0)' |
+		jq -r '.data.result[] | "\(.metric.room) \(.value[1])"' 2>/dev/null)
+}
+
 # Daily strategy review, so the Strategist watches the bot even when nothing happens.
 check_review() {
 	[ -n "$TOKEN" ] || return 0
@@ -273,7 +287,7 @@ check_approval() {
 
 if [ "${1:-}" = rollback ]; then rollback "Manual rollback"; exit; fi
 while true; do
-	check_alerts; check_fights; check_review; check_rollback; check_release; check_approval; track_spawn
+	check_alerts; check_fights; check_safe_mode; check_review; check_rollback; check_release; check_approval; track_spawn
 	[ -n "${ONCE:-}" ] && [ -z "$CHECK_PID" ] && break # ONCE still finishes a started release
 	sleep "${POLL:-60}"
 done
