@@ -1,4 +1,4 @@
-/* global PathFinder Room RoomPosition CREEP_LIFE_TIME FIND_MY_CREEPS
+/* global PathFinder Room RoomPosition CREEP_LIFE_TIME FIND_MY_CREEPS FIND_MY_SPAWNS
 TERRAIN_MASK_WALL STRUCTURE_ROAD FIND_CONSTRUCTION_SITES STRUCTURE_RAMPART */
 
 import cache from 'utils/cache';
@@ -287,6 +287,9 @@ export default class ExpandProcess extends Process {
 					squad.setUnitCount('singleClaim', 0);
 					squad.setUnitCount('claimer', 0);
 				}
+
+				// A spawn is expensive, so send more builders until it's finished.
+				squad.setUnitCount('builder', room.find(FIND_MY_SPAWNS).length > 0 ? 2 : 4);
 
 				if (room.controller.level > 3 && room.storage) {
 					// Room has RCL 4 and a storage, it can fend for itself now. Success!
