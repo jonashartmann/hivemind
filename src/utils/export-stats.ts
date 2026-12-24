@@ -20,7 +20,7 @@ declare global {
 			rcl: number; progress: number; progressTotal: number; energyAvailable: number; energyCapacity: number; storedEnergy: number;
 			towers: number; towerEnergyMin: number;
 			safeMode: number; safeModeCooldown: number; safeModeAvailable: number;
-			rampartsSealed: number; rampartHitsMin: number;
+			rampartsSealed?: number; rampartHitsMin?: number;
 		}>;
 		processes: Record<string, number>;
 		// Fights seen in the last FIGHT_MEMORY ticks, so a once-a-minute poll does not miss short raids.
@@ -114,7 +114,8 @@ export default function exportStats() {
 
 		const towers = room.myStructuresByType[STRUCTURE_TOWER] ?? [];
 		// Checking every planned rampart is too expensive to do each tick.
-		const ramparts = cache.inHeap(`rampartStats:${String(room.name)}`, 50, () => ({
+		// The planner is missing right after a global reset, which would read as sealed.
+		const ramparts = room.roomPlanner && cache.inHeap(`rampartStats:${String(room.name)}`, 50, () => ({
 			rampartsSealed: room.defense.isWallIntact() ? 1 : 0,
 			rampartHitsMin: room.defense.getLowestWallStrength() ?? 0,
 		}));
