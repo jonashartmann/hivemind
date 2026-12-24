@@ -33,3 +33,23 @@ test('renders stats as Prometheus metrics', () => {
 	assert.match(text, /^screeps_fight_defense\{shard="shard3",env="live",room="W1N1",players="Bob"\} 3$/m);
 	assert.match(text, /^screeps_process_cpu\{shard="shard3",env="live",process="creeps"\} 3.2$/m);
 });
+
+test('renders tower, safe mode and rampart metrics, and none for stats without them', () => {
+	const fields = {
+		towers: ['towers', 1],
+		towerEnergyMin: ['tower_energy_min', 0],
+		safeMode: ['safe_mode_ticks', 20_000],
+		safeModeCooldown: ['safe_mode_cooldown_ticks', 0],
+		safeModeAvailable: ['safe_mode_available', 2],
+		rampartsSealed: ['ramparts_sealed', 1],
+		rampartHitsMin: ['rampart_hits_min', 300_000],
+	};
+	const room = Object.fromEntries(Object.entries(fields).map(([field, [, value]]) => [field, value]));
+	const text = toMetrics({rooms: {W1N1: {rcl: 3, ...room}}});
+	const old = toMetrics({rooms: {W1N1: {rcl: 3}}});
+	assert.match(old, /^screeps_room_rcl\{shard="shard3",env="live",room="W1N1"\} 3$/m);
+	for (const [name, value] of Object.values(fields)) {
+		assert.ok(text.includes(`\nscreeps_room_${name}{shard="shard3",env="live",room="W1N1"} ${value}\n`), name);
+		assert.ok(!old.includes(`screeps_room_${name}{`), name);
+	}
+});

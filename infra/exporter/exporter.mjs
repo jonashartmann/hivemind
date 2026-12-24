@@ -67,6 +67,13 @@ export function toMetrics(stats, extra = {}) {
 		add('room_energy_available', r.energyAvailable, {room});
 		add('room_energy_capacity', r.energyCapacity, {room});
 		add('room_stored_energy', r.storedEnergy, {room});
+		add('room_towers', r.towers, {room});
+		add('room_tower_energy_min', r.towerEnergyMin, {room});
+		add('room_safe_mode_ticks', r.safeMode, {room});
+		add('room_safe_mode_cooldown_ticks', r.safeModeCooldown, {room});
+		add('room_safe_mode_available', r.safeModeAvailable, {room});
+		add('room_ramparts_sealed', r.rampartsSealed, {room});
+		add('room_rampart_hits_min', r.rampartHitsMin, {room});
 	}
 
 	for (const [process, cpu] of Object.entries(stats.processes ?? {})) add('process_cpu', cpu, {process});
