@@ -537,8 +537,9 @@ export default class BuilderRole extends Role {
 
 			if (target.structureType === STRUCTURE_SPAWN) {
 				// Spawns have highest construction priority - we want to make
-				// sure moving a spawn always works out.
-				option.priority = 5;
+				// sure moving a spawn always works out. A room without any spawn
+				// needs one even more than towers.
+				option.priority = _.size(creep.room.myStructuresByType[STRUCTURE_SPAWN]) === 0 ? 8 : 5;
 			}
 
 			if (target.structureType === STRUCTURE_TOWER) {

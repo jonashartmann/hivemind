@@ -2,7 +2,9 @@
 // Default: a boosted melee creep and healer walk up. Safe mode has to be active before they are
 // anywhere near what matters, and no defender may be spawned before that.
 // `weak`: one unboosted creep waits at the room edge. A brawler has to be spawned.
-// Usage: node boosted-attack.js [weak]   (build first: npm run build in the repo root)
+// `cooldown`: the boosted pair comes while safe mode is on cooldown. No defender may be spawned,
+// builders have to get away and rebuild the spawn in our other room.
+// Usage: node boosted-attack.js [weak|cooldown]   (build first: npm run build in the repo root)
 const fs = require('fs');
 const path = require('path');
 const {ScreepsServer} = require('screeps-server-mockup');
@@ -12,11 +14,18 @@ const ATTACK_TICKS = 100;
 const MIN_RANGE = 4; // without the early trigger, safe mode only comes at range 2
 const ROOM = 'W0N1';
 const WEAK = process.argv[2] === 'weak';
+const COOLDOWN = process.argv[2] === 'cooldown';
+const SECOND_ROOM = 'W0N2'; // ours in `cooldown`, without a spawn
+const WAIT_TICKS = 150; // long enough to spawn builders before the raiders walk in
+const REBUILD_TICKS = 1500;
+const SPAWN_PROGRESS_LEFT = 300; // the builders are tiny
 process.chdir(__dirname);
 
 const raiderCode = `module.exports.loop = () => {
 	const {melee, healer} = Game.creeps;
 	if (!melee || !healer) return;
+	Memory.since = Memory.since || Game.time;
+	if (Game.time - Memory.since < ${COOLDOWN ? WAIT_TICKS : 0}) return;
 	const spawn = melee.room.find(FIND_HOSTILE_SPAWNS)[0];
 	melee.moveTo(spawn);
 	melee.attack(spawn);
@@ -31,6 +40,35 @@ const getFreePort = () => new Promise(resolve => {
 
 const range = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
 
+const watchRebuild = async (server, db, user) => {
+	const mine = type => db['rooms.objects'].find({type, user});
+	// Brawlers are named `F_*`, guardians `FE_*`.
+	const defenders = async () => (await mine('creep')).map(c => c.name).filter(name => /^FE?_/.test(name));
+	const before = new Set(await defenders());
+	let evacuated = false;
+	let lost = false;
+	let ticks = 0;
+	const done = failure => ({ticks, evacuated, failure});
+	while (ticks < REBUILD_TICKS) {
+		await server.tick();
+		ticks++;
+		const defender = (await defenders()).find(name => !before.has(name));
+		if (defender) return done(`${defender} spawned`);
+		evacuated ||= (await mine('creep')).some(c => c.room === SECOND_ROOM && c.name.startsWith('BR_'));
+
+		const spawns = await mine('spawn');
+		lost ||= !spawns.some(s => s.name === 'Spawn1');
+		if (lost && spawns.length > 0) return done(evacuated ? null : 'no builder reached the second room');
+
+		// The bot places the site itself, we only speed up building it.
+		const site = (await mine('constructionSite')).find(s => s.structureType === 'spawn');
+		const progress = site && site.progressTotal - SPAWN_PROGRESS_LEFT;
+		if (site && site.progress < progress) await db['rooms.objects'].update({_id: site._id}, {$set: {progress}});
+	}
+
+	return done(lost ? 'no spawn rebuilt' : 'the first spawn survived');
+};
+
 (async () => {
 	const code = fs.readFileSync(path.join(__dirname, '../../dist/main.js'), 'utf8');
 	fs.rmSync(path.join(__dirname, 'server'), {recursive: true, force: true});
@@ -44,7 +82,12 @@ const range = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
 
 		const {db} = await server.world.load();
 		const start = await server.world.gameTime;
-		await db['rooms.objects'].update({room: ROOM, type: 'controller'}, {$set: {level: 4, safeMode: null, safeModeAvailable: 2, downgradeTime: start + 40000}});
+		const safeModeCooldown = COOLDOWN ? start + 50000 : null;
+		await db['rooms.objects'].update({room: ROOM, type: 'controller'}, {$set: {level: 4, safeMode: null, safeModeAvailable: 2, safeModeCooldown, downgradeTime: start + 40000}});
+		if (COOLDOWN) {
+			await db['rooms.objects'].update({room: SECOND_ROOM, type: 'controller'}, {$set: {user: bot.id, level: 2, progress: 0, downgradeTime: start + 40000}});
+			await db.rooms.update({_id: SECOND_ROOM}, {$set: {active: true}});
+		}
 		await server.start();
 		for (let i = 0; i < WARMUP; i++) await server.tick();
 
@@ -60,6 +103,15 @@ const range = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
 		else {
 			await addRaider('melee', 20, [[10, 'tough', 'XGHO2'], [30, 'attack', 'XUH2O'], [10, 'move', 'XZHO2']]);
 			await addRaider('healer', 21, [[10, 'tough', 'XGHO2'], [30, 'heal', 'XLHO2'], [10, 'move', 'XZHO2']]);
+		}
+
+		if (COOLDOWN) {
+			const {failure, ...result} = await watchRebuild(server, db, bot.id);
+			// Must not start with {"ticks": either.
+			console.log(JSON.stringify({scenario: 'cooldown-attack', rebuilt: !failure, ...result}));
+			if (failure) console.error('FAIL', failure);
+			exitCode = failure ? 1 : 0;
+			return;
 		}
 
 		let failure = WEAK ? 'no brawler spawned' : 'safe mode never activated';

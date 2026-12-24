@@ -1,15 +1,19 @@
-/* global MOVE ATTACK WORK CARRY HEAL */
+/* global ATTACK WORK CARRY STRUCTURE_SPAWN STRUCTURE_KEEPER_LAIR */
 
 import BodyBuilder, {MOVEMENT_MODE_ROAD, MOVEMENT_MODE_PLAINS} from 'creep/body-builder';
 import hivemind from 'hivemind';
+import ReclaimSpawnRole from 'spawn-role/reclaim';
 import settings from 'settings-manager';
 import SpawnRole from 'spawn-role/spawn-role';
 import {ENEMY_STRENGTH_NORMAL} from 'room-defense';
+import {getRoomIntel} from 'room-intel';
 
 declare global {
 	interface RoomDefenseSpawnOption extends SpawnOption {
 		responseType?: number;
 		creepRole: string;
+		targetRoom?: string;
+		shelterRoom?: string;
 	}
 }
 
@@ -30,6 +34,7 @@ export default class RoomDefenseSpawnRole extends SpawnRole {
 			this.addLowLevelRoomSpawnOptions(room, options);
 			this.addRampartDefenderSpawnOptions(room, options);
 			this.addEmergencyRepairSpawnOptions(room, options);
+			this.addBuilderRescueSpawnOptions(room, options);
 
 			return options;
 		});
@@ -49,7 +54,7 @@ export default class RoomDefenseSpawnRole extends SpawnRole {
 		if ((room.controller.safeMode || 0) > 500) return;
 		if (!room.memory.enemies || room.memory.enemies.safe) return;
 		if (_.size(room.creepsByRole.brawler) >= 2) return;
-		if (this.isLeftToSafeMode(room)) return;
+		if (!room.defense.isFightWinnable()) return;
 
 		options.push({
 			priority: 5,
@@ -73,7 +78,7 @@ export default class RoomDefenseSpawnRole extends SpawnRole {
 		const responseType = this.getDefenseCreepSize(room);
 
 		if (responseType === RESPONSE_NONE) return;
-		if (this.isLeftToSafeMode(room)) return;
+		if (!room.defense.isFightWinnable()) return;
 
 		// Guardians only stand on ramparts, attackers would walk past them through gaps.
 		if (!room.defense.isWallIntact()) {
@@ -92,13 +97,6 @@ export default class RoomDefenseSpawnRole extends SpawnRole {
 			responseType,
 			creepRole: 'guardian',
 		});
-	}
-
-	/**
-	 * Safe mode handles fights we would lose, defenders would only die.
-	 */
-	isLeftToSafeMode(room: Room) {
-		return room.defense.isSafeModeUsable() && !room.defense.isFightWinnable();
 	}
 
 	hasSignificantEnemies(room: Room) {
@@ -127,6 +125,7 @@ export default class RoomDefenseSpawnRole extends SpawnRole {
 		const responseType = this.getDefenseCreepSize(room);
 
 		if (responseType === RESPONSE_NONE) return;
+		if (!room.defense.isFightWinnable()) return;
 
 		if (_.size(room.creepsByRole.builder) >= 5) return;
 
@@ -136,6 +135,50 @@ export default class RoomDefenseSpawnRole extends SpawnRole {
 			responseType,
 			creepRole: 'builder',
 		});
+	}
+
+	/**
+	 * Sends builders away when the room is about to be lost, to rebuild later.
+	 *
+	 * @param {Room} room
+	 *   The room to add spawn options for.
+	 * @param {Object[]} options
+	 *   A list of spawn options to add to.
+	 */
+	addBuilderRescueSpawnOptions(room: Room, options: RoomDefenseSpawnOption[]) {
+		if (!room.memory.enemies || room.memory.enemies.safe) return;
+		if (room.defense.isFightWinnable() || room.defense.isSafeModeUsable()) return;
+
+		const saved = _.filter(Game.creepsByRole['builder.remote'], (creep: RemoteBuilderCreep) => creep.memory.savedFrom === room.name);
+		if (_.size(saved) >= 2) return;
+
+		const destination = this.getRescueDestination(room);
+		if (!destination) return;
+
+		options.push({priority: 5, weight: 1, creepRole: 'builder.remote', ...destination});
+	}
+
+	/**
+	 * Finds another room of ours, or else an adjacent room to wait in.
+	 */
+	getRescueDestination(room: Room): {targetRoom: string; shelterRoom?: string} {
+		const isSafe = (roomName: string) => Memory.rooms[roomName]?.enemies?.safe !== false;
+
+		const ownRooms = _.filter(Game.myRooms, (other: Room) => other.name !== room.name && isSafe(other.name));
+		const ownRoom = _.find(ownRooms, (other: Room) => _.size(other.myStructuresByType[STRUCTURE_SPAWN]) === 0) || ownRooms[0];
+		if (ownRoom) return {targetRoom: ownRoom.name};
+
+		if (!hivemind.segmentMemory.isReady()) return null;
+
+		const avoidedRooms = hivemind.settings.get('avoidedRooms');
+		const shelterRoom = _.find(Object.values(Game.map.describeExits(room.name)), (roomName: string) => {
+			if (avoidedRooms.includes(roomName) || !isSafe(roomName)) return false;
+
+			const intel = getRoomIntel(roomName);
+			return !intel.isClaimed() && _.size(intel.getStructures(STRUCTURE_KEEPER_LAIR)) === 0;
+		});
+
+		return shelterRoom ? {targetRoom: room.name, shelterRoom} : null;
 	}
 
 	getDefenseCreepSize(room: Room): number {
@@ -168,6 +211,7 @@ export default class RoomDefenseSpawnRole extends SpawnRole {
 	 */
 	getCreepBody(room: Room, option: RoomDefenseSpawnOption): BodyPartConstant[] {
 		if (option.creepRole === 'builder') return this.getRepairCreepBody(room);
+		if (option.creepRole === 'builder.remote') return new ReclaimSpawnRole().getCreepBody(room);
 
 		if (option.responseType) {
 			switch (option.responseType) {
@@ -221,6 +265,18 @@ export default class RoomDefenseSpawnRole extends SpawnRole {
 	 *   The boost compound to use keyed by body part type.
 	 */
 	getCreepMemory(room: Room, option: RoomDefenseSpawnOption): CreepMemory {
+		// Rescued builders leave, so they must not be tied to this room.
+		if (option.creepRole === 'builder.remote') {
+			const rescueMemory: RemoteBuilderCreepMemory = {
+				role: 'builder.remote',
+				targetRoom: option.targetRoom,
+				shelterRoom: option.shelterRoom,
+				savedFrom: room.name,
+			};
+
+			return rescueMemory;
+		}
+
 		const memory = {
 			singleRoom: room.name,
 			role: option.creepRole,
