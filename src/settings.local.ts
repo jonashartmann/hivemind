@@ -2,7 +2,7 @@
 // worktree and release build runs the same configuration.
 
 // Rooms we do not remote-mine or expand into.
-const avoidedRooms = ['E52S44', 'E52S46', 'E53S43'];
+const avoidedRooms: string[] = [];
 const allowRoom = (roomName: string) => !avoidedRooms.includes(roomName);
 
 const settings: Partial<SettingsObject> = {
