@@ -54,7 +54,7 @@ export default class BuilderSpawnRole extends SpawnRole {
 		const hasStorage = room.storage || room.terminal;
 
 		// @todo Check if no construction or repairs are needed so we don't unnecessarily spawn builders.
-		if (numberConstructionSites === 0 && room.memory.noBuilderNeeded && Game.time - room.memory.noBuilderNeeded < 1500 && hasStorage) {
+		if (numberConstructionSites === 0 && room.memory.noBuilderNeeded && Game.time - room.memory.noBuilderNeeded < 1500 && hasStorage && !room.defense.needsCoreRamparts()) {
 			return 0;
 		}
 
