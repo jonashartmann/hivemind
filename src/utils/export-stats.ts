@@ -115,10 +115,14 @@ export default function exportStats() {
 		const towers = room.myStructuresByType[STRUCTURE_TOWER] ?? [];
 		// Checking every planned rampart is too expensive to do each tick.
 		// The planner is missing right after a global reset, which would read as sealed.
-		const ramparts = room.roomPlanner && cache.inHeap(`rampartStats:${String(room.name)}`, 50, () => ({
-			rampartsSealed: room.defense.isWallIntact() ? 1 : 0,
-			rampartHitsMin: room.defense.getLowestWallStrength() ?? 0,
-		}));
+		const ramparts = room.roomPlanner && cache.inHeap(`rampartStats:${String(room.name)}`, 50, () => {
+			// May hold the 0 other callers cached before the planner was loaded.
+			cache.removeFromHeap(`weakestWallStrength:${String(room.name)}`);
+			return {
+				rampartsSealed: room.defense.isWallIntact() ? 1 : 0,
+				rampartHitsMin: room.defense.getLowestWallStrength() ?? 0,
+			};
+		});
 
 		rooms[room.name] = {
 			rcl: room.controller.level,
