@@ -13,7 +13,7 @@ import utilities from 'utilities';
 import {encodePosition, decodePosition, serializePositionPath, deserializePositionPath} from 'utils/serialization';
 import {getCostMatrix} from 'utils/cost-matrix';
 import {getUsername} from 'utils/account';
-import {mustNotProvoke, isProtectedStructure, mayAttackReservation} from 'utils/provocation';
+import {mustNotProvoke, isProtectedStructure} from 'utils/provocation';
 import SquadManager from 'manager.squad';
 
 interface ControllerTargetOption extends WeightedOption {
@@ -704,6 +704,9 @@ export default class BrawlerRole extends Role {
 	 *   True if an attack or ranged attack was made.
 	 */
 	attackMilitaryTarget(creep: BrawlerCreep, target: Creep | AnyStructure) {
+		// Works for creeps and controllers, too, as it checks their owner.
+		if (isProtectedStructure(target as AnyStructure, creep.room)) return false;
+
 		if (target instanceof StructureController) {
 			if (target.owner && creep.attackController(target) === OK) {
 				return true;
@@ -744,7 +747,7 @@ export default class BrawlerRole extends Role {
 	 * Attacks another user's reservation, unless that would provoke them.
 	 */
 	attackReservation(creep: BrawlerCreep, target: StructureController): boolean {
-		if (!mayAttackReservation(target.reservation.username, creep.room)) return false;
+		if (mustNotProvoke(target.reservation.username, creep.room)) return false;
 
 		creep.attackController(target);
 		return true;

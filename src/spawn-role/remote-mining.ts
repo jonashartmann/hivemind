@@ -323,7 +323,6 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 	addClaimerSpawnOptions(room: Room, options: RemoteMiningSpawnOption[], position: RoomPosition) {
 		const roomIntel = getRoomIntel(position.roomName);
 		if (!roomIntel.isClaimable()) return;
-		if (isReservedByStrongerPlayer(position.roomName)) return;
 
 		// Only spawn claimers if they can have 2 or more claim parts.
 		if (room.energyCapacityAvailable < 2 * (BODYPART_COST[CLAIM] + BODYPART_COST[MOVE])) {
@@ -331,6 +330,7 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 		}
 
 		const operation = Game.operationsByType.mining['mine:' + position.roomName];
+		if (operation.getRoomsOnPath().some(roomName => isReservedByStrongerPlayer(roomName))) return;
 
 		// @todo Cache path for claimers, as well, to get an exact number.
 		const pathLength: number = _.sample(operation.getPaths())?.path?.length || 50;

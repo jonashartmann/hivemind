@@ -4,6 +4,7 @@ FIND_DROPPED_RESOURCES RESOURCE_POWER FIND_HOSTILE_CREEPS RANGED_ATTACK */
 
 import hivemind from 'hivemind';
 import Role from 'role/role';
+import {mustNotProvoke} from 'utils/provocation';
 
 declare global {
 	interface Creep {
@@ -92,7 +93,7 @@ export default class PowerHarvesterRole extends Role {
 		if (creep.memory.isHealer) return;
 
 		const targets = creep.pos.findInRange(FIND_HOSTILE_CREEPS, 1, {
-			filter: c => !hivemind.relations.isAlly(c.owner.username),
+			filter: c => !hivemind.relations.isAlly(c.owner.username) && !mustNotProvoke(c.owner.username, creep.room),
 		});
 		if (targets.length === 0) return;
 
@@ -113,7 +114,7 @@ export default class PowerHarvesterRole extends Role {
 		if (creep.pos.roomName !== creep.memory.targetRoom) return;
 
 		const targets = creep.pos.findInRange(FIND_HOSTILE_CREEPS, 3, {
-			filter: c => !hivemind.relations.isAlly(c.owner.username) && _.any(c.body, p => p.type === RANGED_ATTACK),
+			filter: c => !hivemind.relations.isAlly(c.owner.username) && !mustNotProvoke(c.owner.username, creep.room) && _.any(c.body, p => p.type === RANGED_ATTACK),
 		});
 		if (targets.length === 0) return;
 

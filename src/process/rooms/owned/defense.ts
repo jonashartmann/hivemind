@@ -32,6 +32,7 @@ export default class RoomDefenseProcess extends Process {
 	run() {
 		this.manageTowers();
 		this.manageSafeMode();
+		this.rememberStrongerPlayers();
 		this.manageDefenseRequests();
 		this.room.defense.openRampartsToFriendlies();
 		this.room.defense.drawDebug();
@@ -152,6 +153,17 @@ export default class RoomDefenseProcess extends Process {
 		if (tower.repair(prioritizedRampart) === OK) return true;
 
 		return false;
+	}
+
+	/**
+	 * Remembers players whose attack we cannot beat, so we don't provoke them.
+	 */
+	rememberStrongerPlayers() {
+		const attackers = this.getHostileCreeps().filter(creep => !hivemind.relations.isNpc(creep.owner.username) && creep.isDangerous());
+		if (attackers.length === 0 || this.room.defense.isFightWinnable()) return;
+
+		if (!Memory.strongerPlayers) Memory.strongerPlayers = {};
+		for (const creep of attackers) Memory.strongerPlayers[creep.owner.username] = Game.time;
 	}
 
 	/**

@@ -3,6 +3,7 @@
 import RemoteMiningOperation from 'operation/remote-mining';
 import Role from 'role/role';
 import {encodePosition} from 'utils/serialization';
+import {isProtectedStructure} from 'utils/provocation';
 
 declare global {
 	interface DismantlerCreep extends Creep {
@@ -72,7 +73,7 @@ export default class DismantlerRole extends Role {
 			if (pos.roomName === creep.pos.roomName) {
 				const structures = _.filter(
 					pos.lookFor(LOOK_STRUCTURES),
-					(s: AnyStructure) => !s.isWalkable(),
+					(s: AnyStructure) => !s.isWalkable() && !isProtectedStructure(s, creep.room),
 				);
 
 				if (structures.length === 0) {
@@ -99,7 +100,7 @@ export default class DismantlerRole extends Role {
 
 		const structure = _.find(
 			target.lookFor(LOOK_STRUCTURES),
-			(s: AnyStructure) => !s.isWalkable(),
+			(s: AnyStructure) => !s.isWalkable() && !isProtectedStructure(s, creep.room),
 		);
 
 		if (!creep.heapMemory.disabledNotifications.includes(structure.id)) {
