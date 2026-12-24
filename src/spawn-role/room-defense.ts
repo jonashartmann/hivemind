@@ -49,6 +49,7 @@ export default class RoomDefenseSpawnRole extends SpawnRole {
 		if ((room.controller.safeMode || 0) > 500) return;
 		if (!room.memory.enemies || room.memory.enemies.safe) return;
 		if (_.size(room.creepsByRole.brawler) >= 2) return;
+		if (this.isLeftToSafeMode(room)) return;
 
 		options.push({
 			priority: 5,
@@ -58,7 +59,7 @@ export default class RoomDefenseSpawnRole extends SpawnRole {
 	}
 
 	/**
-	 * Adds guardian spawn options for rampart defense.
+	 * Adds guardian spawn options for rampart defense, or brawlers if unsealed.
 	 *
 	 * @param {Room} room
 	 *   The room to add spawn options for.
@@ -72,6 +73,15 @@ export default class RoomDefenseSpawnRole extends SpawnRole {
 		const responseType = this.getDefenseCreepSize(room);
 
 		if (responseType === RESPONSE_NONE) return;
+		if (this.isLeftToSafeMode(room)) return;
+
+		// Guardians only stand on ramparts, attackers would walk past them through gaps.
+		if (!room.defense.isWallIntact()) {
+			// Brawlers for remote rooms are in the list as well.
+			const homeBrawlers = _.filter(room.creepsByRole.brawler, creep => creep.memory.singleRoom === room.name);
+			if (_.size(homeBrawlers) < 2) options.push({priority: 5, weight: 1, creepRole: 'brawler'});
+			return;
+		}
 
 		// @todo Limit defense creeps to number of threats and ramparts to cover.
 		if (_.size(room.creepsByRole.guardian) >= 5) return;
@@ -82,6 +92,13 @@ export default class RoomDefenseSpawnRole extends SpawnRole {
 			responseType,
 			creepRole: 'guardian',
 		});
+	}
+
+	/**
+	 * Safe mode handles fights we would lose, defenders would only die.
+	 */
+	isLeftToSafeMode(room: Room) {
+		return room.defense.isSafeModeUsable() && !room.defense.isFightWinnable();
 	}
 
 	hasSignificantEnemies(room: Room) {

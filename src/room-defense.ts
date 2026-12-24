@@ -126,6 +126,20 @@ export default class RoomDefense {
 		});
 	}
 
+	/**
+	 * Checks if safe mode protects this room now, or can be activated.
+	 */
+	isSafeModeUsable(): boolean {
+		const controller = this.room.controller;
+		if (controller.safeMode > 500) return true;
+
+		return controller.safeModeAvailable > 0
+			&& !controller.safeModeCooldown
+			&& !controller.upgradeBlocked
+			// Activating fails with `ERR_BUSY` then.
+			&& !Game.myRooms.some(room => room.name !== this.roomName && room.controller.safeMode);
+	}
+
 	isAnyRoomUnderAttack(): boolean {
 		return cache.inHeap('isAnyRoomUnderAttack', 5, () => {
 			for (const room of Game.myRooms) {
@@ -219,7 +233,7 @@ export default class RoomDefense {
 	 *   ramparts (or, if not sealed, our defenders) are gone.
 	 */
 	isFightWinnable(): boolean {
-		return cache.inHeap('isFightWinnable:' + this.roomName, this.getAssessmentTtl(), () => {
+		return cache.inHeap('isFightWinnable:' + this.getEnemyCacheKey(), this.getAssessmentTtl(), () => {
 			const {attackStrength, invaderOnly} = this.getEnemyInfo();
 			if (attackStrength === 0 || invaderOnly) return true;
 
@@ -260,6 +274,14 @@ export default class RoomDefense {
 		});
 	}
 
+	// Includes the number of enemies, so results from before they arrived are not reused.
+	private getEnemyCacheKey(): string {
+		let count = 0;
+		for (const creeps of Object.values(this.room.enemyCreeps || {})) count += creeps.length;
+
+		return this.roomName + ':' + String(count);
+	}
+
 	// Drops to 1 on attack events so towers fire within 1 tick.
 	private getAssessmentTtl(): number {
 		// The 1-tick cache prevents 30+ getEventLog() calls per tick from multiple call sites.
@@ -273,7 +295,7 @@ export default class RoomDefense {
 	}
 
 	getEnemyInfo() {
-		return cache.inHeap('getEnemyInfo:' + this.roomName, 5, () => {
+		return cache.inHeap('getEnemyInfo:' + this.getEnemyCacheKey(), 5, () => {
 			let attackStrength = 0;
 			let healStrength = 0;
 			let totalStrength = 0;
