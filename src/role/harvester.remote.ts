@@ -7,6 +7,7 @@ import container from 'utils/container';
 import RemoteMiningOperation from 'operation/remote-mining';
 import Role from 'role/role';
 import {decodePosition, serializePositionPath} from 'utils/serialization';
+import {isProtectedStructure} from 'utils/provocation';
 
 declare global {
 	interface RemoteHarvesterCreep extends Creep {
@@ -119,7 +120,7 @@ export default class RemoteHarvesterRole extends Role {
 		if (!container) {
 			const containerPosition = creep.operation.getContainerPosition(creep.memory.source);
 			if (containerPosition) {
-				const structures = containerPosition.lookFor(LOOK_STRUCTURES).filter(s => (OBSTACLE_OBJECT_TYPES as string[]).includes(s.structureType));
+				const structures = containerPosition.lookFor(LOOK_STRUCTURES).filter(s => (OBSTACLE_OBJECT_TYPES as string[]).includes(s.structureType) && !isProtectedStructure(s, creep.room));
 				if (structures.length > 0) {
 					// Dismantle blocking structures.
 					creep.whenInRange(1, structures[0], () => {

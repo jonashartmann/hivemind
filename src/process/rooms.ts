@@ -11,6 +11,7 @@ import RoomPlanner from 'room/planner/room-planner';
 import settings from 'settings-manager';
 import {isHighway} from 'utils/room-name';
 import {encodePosition} from 'utils/serialization';
+import {getRoomManagerInterval} from 'utils/room-manager-interval';
 
 declare global {
 	interface Memory {
@@ -116,7 +117,7 @@ export default class RoomsProcess extends Process {
 			const prioritizeRoomManager = room.roomManager.shouldRunImmediately();
 			hivemind.runSubProcess('rooms_manager', () => {
 				hivemind.runProcess(room.name + '_manager', RoomManagerProcess, {
-					interval: prioritizeRoomManager ? 0 : (room.needsReclaiming() ? 20 : 100),
+					interval: Math.min(getRoomManagerInterval(room, prioritizeRoomManager), room.needsReclaiming() ? 20 : 100),
 					room,
 					priority: prioritizeRoomManager ? PROCESS_PRIORITY_ALWAYS : PROCESS_PRIORITY_DEFAULT,
 				});
