@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 
-const constants = ['STRUCTURE_SPAWN', 'STRUCTURE_TOWER', 'STRUCTURE_STORAGE', 'STRUCTURE_RAMPART', 'STRUCTURE_WALL', 'STRUCTURE_ROAD', 'STRUCTURE_CONTAINER', 'ATTACK', 'RANGED_ATTACK', 'HEAL', 'CLAIM', 'RESOURCE_ENERGY', 'FIND_MY_CONSTRUCTION_SITES', 'WORK'];
+const constants = ['STRUCTURE_SPAWN', 'STRUCTURE_TOWER', 'STRUCTURE_STORAGE', 'STRUCTURE_RAMPART', 'STRUCTURE_WALL', 'STRUCTURE_ROAD', 'STRUCTURE_CONTAINER', 'ATTACK', 'RANGED_ATTACK', 'HEAL', 'CLAIM', 'RESOURCE_ENERGY', 'FIND_MY_CONSTRUCTION_SITES', 'WORK', 'CREEP_LIFE_TIME'];
 Object.assign(globalThis, Object.fromEntries(constants.map(name => [name, name])), {
 	Structure: class {},
 	CONTROLLER_DOWNGRADE: {3: 20_000, 4: 40_000},
@@ -13,6 +13,7 @@ Object.assign(globalThis, Object.fromEntries(constants.map(name => [name, name])
 	HEAL_POWER: 12,
 	DISMANTLE_POWER: 50,
 	_: {
+		groupBy: () => ({}),
 		filter: (list, predicate) => Object.values(list ?? {}).filter(predicate ?? Boolean),
 		map: (list, iteratee) => Object.values(list ?? {}).map(iteratee),
 		size: list => Object.keys(list ?? {}).length,
@@ -20,7 +21,7 @@ Object.assign(globalThis, Object.fromEntries(constants.map(name => [name, name])
 });
 
 const stubs = {
-	hivemind: {default: {log: () => ({info() {}}), settings:{get: name => (name === 'maxWallHealth' ? {3: 100_000, 4: 300_000} : 0)}}},
+	hivemind: {default: {log: () => ({info() {}}), hasIntervalPassed: () => false, settings:{get: name => (name === 'maxWallHealth' ? {3: 100_000, 4: 300_000} : 0)}}},
 	'utils/cache': {default: {inHeap: (key, ttl, callback) => callback(), inObject: (object, key, ttl, callback) => callback()}},
 	'utils/container': {default: {get: () => ({isFunneling: () => false})}},
 	'role/role': {default: class {}},
@@ -109,6 +110,22 @@ test('core rampart sites only while exposed at RCL 4+', () => {
 	assert.deepEqual(rampartSites({}), [1, 2, 3]);
 	assert.deepEqual(rampartSites({exposed: false}), []);
 	assert.deepEqual(rampartSites({level: 3}), []);
+});
+
+test('a fully built room still gets core rampart sites', () => {
+	const sites = setup => {
+		const {room} = makeRoom(setup);
+		room.roomPlanner.isPlanningFinished = () => true;
+		const placed = [];
+		const manager = Object.create(RoomManager.prototype);
+		Object.assign(manager, {room, roomPlanner: room.roomPlanner, memory: {}, featureFlags: {isSet: () => true, getNumeric: () => room.controller.level}});
+		manager.tryBuild = position => placed.push(position.x);
+		manager.runLogic();
+		return placed;
+	};
+
+	assert.deepEqual(sites({}), [1, 2, 3]);
+	assert.deepEqual(sites({exposed: false}), []);
 });
 
 test('core ramparts are never dismantled and stay repair targets', () => {

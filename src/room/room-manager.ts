@@ -139,6 +139,12 @@ export default class RoomManager {
 			// Figure out if a road, container or rampart has decayed and needs rebuilding.
 			this.periodicallyCheckDecayingStructures();
 
+			// Core ramparts are not part of the room plan, and can't wait for that.
+			if (this.room.defense.needsCoreRamparts()) {
+				this.initializeStructureInformation();
+				this.buildCoreRamparts();
+			}
+
 			// Otherwise, we're done here.
 			return;
 		}
@@ -491,9 +497,7 @@ export default class RoomManager {
 		if (this.room.controller.level >= 3 && (currentSafemode < 2000 || this.room.controller.safeModeCooldown)) {
 			// Protect core structures first while we can't use safe mode again.
 			if (this.room.controller.level >= 4 && this.room.defense.hasSafeModeCooldown()) {
-				for (const structure of this.room.defense.getCoreStructures()) {
-					this.tryBuild(structure.pos, STRUCTURE_RAMPART);
-				}
+				this.buildCoreRamparts();
 			}
 
 			// Make sure all requested main ramparts are built.
@@ -501,6 +505,12 @@ export default class RoomManager {
 
 			// Make sure all on-ramps are built as well.
 			this.buildPlannedStructures('rampart', STRUCTURE_RAMPART);
+		}
+	}
+
+	buildCoreRamparts() {
+		for (const structure of this.room.defense.getCoreStructures()) {
+			this.tryBuild(structure.pos, STRUCTURE_RAMPART);
 		}
 	}
 
