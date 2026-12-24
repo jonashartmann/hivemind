@@ -215,6 +215,11 @@ export default class RoomManager {
 	}
 
 	buildRoomDefenseFirst() {
+		// Without a spawn the room is lost, so that comes before any defenses.
+		if (_.size(this.structuresByType[STRUCTURE_SPAWN]) === 0) {
+			this.buildPlannedStructures('spawn.0', STRUCTURE_SPAWN);
+		}
+
 		for (let i = 0; i < CONTROLLER_STRUCTURES[STRUCTURE_TOWER][this.room.controller.level]; i++) {
 			// Build ramparts at tower spots.
 			this.buildPlannedStructures(`tower.${i}`, STRUCTURE_RAMPART, pos => this.roomPlanner.isPlannedLocation(pos, 'tower'));

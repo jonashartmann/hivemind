@@ -21,6 +21,10 @@ declare global {
 		role: 'builder.remote';
 		targetRoom?: string;
 		interShardPortal?: string;
+		// Room to wait in while `targetRoom` has dangerous enemies.
+		shelterRoom?: string;
+		// Room this creep was sent away from during an unwinnable fight.
+		savedFrom?: string;
 	}
 
 	interface RemoteBuilderCreepHeapMemory extends CreepHeapMemory {
@@ -52,6 +56,8 @@ export default class RemoteBuilderRole extends Role {
 	 */
 	run(creep: RemoteBuilderCreep) {
 		this.creep = creep;
+
+		if (creep.memory.shelterRoom && this.waitInShelter()) return;
 
 		if (creep.memory.interShardPortal) {
 			const targetPos = decodePosition(creep.memory.interShardPortal);
@@ -106,6 +112,25 @@ export default class RemoteBuilderRole extends Role {
 	}
 
 	/**
+	 * Keeps the creep in its shelter room while its home room is not safe.
+	 *
+	 * @return {boolean}
+	 *   True while the creep has to wait.
+	 */
+	waitInShelter(): boolean {
+		const {memory} = this.creep;
+		if (Memory.rooms[memory.targetRoom]?.enemies?.safe !== false) {
+			delete memory.shelterRoom;
+			return false;
+		}
+
+		const center = new RoomPosition(25, 25, memory.shelterRoom);
+		if (!this.creep.interRoomTravel(center)) this.creep.whenInRange(20, center, () => this.creep.say('hiding'));
+
+		return true;
+	}
+
+	/**
 	 * Puts this creep into or out of build mode.
 	 *
 	 * @param {boolean} building
@@ -126,6 +151,7 @@ export default class RemoteBuilderRole extends Role {
 	 */
 	performRemoteBuild() {
 		const creep: Creep = this.creep;
+		const needsSpawn = creep.room.isMine() && _.size(creep.room.myStructuresByType[STRUCTURE_SPAWN]) === 0;
 
 		// Try and prevent controller downgrades.
 		if (creep.room.isMine() && !creep.room.controller.upgradeBlocked && (creep.room.controller.level < 2 || creep.room.controller.ticksToDowngrade < 500)) {
@@ -134,7 +160,7 @@ export default class RemoteBuilderRole extends Role {
 		}
 
 		// Recovering rooms need some RCL for defense.
-		if (creep.room.isMine() && !creep.room.controller.upgradeBlocked && creep.room.needsReclaiming() && creep.room.controller.level < 4) {
+		if (creep.room.isMine() && !creep.room.controller.upgradeBlocked && !needsSpawn && creep.room.needsReclaiming() && creep.room.controller.level < 4) {
 			creep.memory.upgrading = true;
 			return;
 		}
@@ -168,14 +194,23 @@ export default class RemoteBuilderRole extends Role {
 
 		if (this.supplyTowers()) return;
 
+		// Without a spawn, its construction site comes before anything else.
+		if (needsSpawn) {
+			const spawnSite = _.find(creep.room.find(FIND_MY_CONSTRUCTION_SITES), (site: ConstructionSite) => site.structureType === STRUCTURE_SPAWN);
+			if (spawnSite) {
+				creep.memory.buildTarget = spawnSite.id;
+				delete creep.memory.repairTarget;
+			}
+		}
+
 		let target = Game.getObjectById<ConstructionSite>(creep.memory.buildTarget);
-		if ((!target || (target.structureType !== STRUCTURE_SPAWN && target.structureType !== STRUCTURE_TOWER)) && this.saveExpiringRamparts(10_000)) return;
+		if (!needsSpawn && (!target || (target.structureType !== STRUCTURE_SPAWN && target.structureType !== STRUCTURE_TOWER)) && this.saveExpiringRamparts(10_000)) return;
 
 		if (!creep.memory.buildTarget) {
 			this.determineBuildTarget();
 
 			if (!creep.memory.buildTarget && !creep.memory.repairTarget) {
-				if (this.creep.room.needsReclaiming() && this.saveExpiringRamparts(hivemind.settings.get('minWallIntegrity'))) return;
+				if (!needsSpawn && this.creep.room.needsReclaiming() && this.saveExpiringRamparts(hivemind.settings.get('minWallIntegrity'))) return;
 
 				// Could not set a target for building. Start upgrading instead.
 				if (creep.room.isMine()) {
