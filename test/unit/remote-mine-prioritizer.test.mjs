@@ -4,7 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 // The source uses bare imports and parameter properties, so Node cannot import it directly.
-const source = readFileSync(new URL('../src/empire/remote-mine-prioritizer.ts', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../../src/empire/remote-mine-prioritizer.ts', import.meta.url), 'utf8');
 const {outputText} = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022}});
 
 let roomFilter = null;

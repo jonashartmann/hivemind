@@ -1,7 +1,7 @@
 # Hivemind fork: code map
 
 Screeps bot in TypeScript (fork of Mirroar/hivemind), run on shard3 with a 20 CPU cap.
-Read this instead of searching for where things live. Swarm rules: `swarm/PROTOCOL.md`.
+Read this instead of searching for where things live.
 
 ## Commands
 
@@ -18,7 +18,7 @@ Read this instead of searching for where things live. Swarm rules: `swarm/PROTOC
   `hivemind.settings.get('name')`, CPU throttling.
 - Settings: defaults in `src/settings.default.ts` (typed in `settings-manager.ts`), our overrides in
   `src/settings.local.ts`. Prefer a setting over a code change when tuning.
-- Stats for Grafana: `src/utils/export-stats.ts` writes `Memory.stats` every tick.
+- Stats: `src/utils/export-stats.ts` writes `Memory.stats` every tick.
 
 ## Where things are
 
@@ -43,7 +43,8 @@ Read this instead of searching for where things live. Swarm rules: `swarm/PROTOC
 
 ## Tests
 
-- No unit test runner for `src/` yet. Unit tests for tooling: `node --test 'swarm/*.test.mjs' 'infra/exporter/*.test.mjs'`.
+- Unit tests: `node --test 'test/unit/*.test.mjs'` (Node 24 runs the `.ts` imports directly; files that
+  use bare imports load the source through `typescript` with stubs).
 - Scenario: `test/scenario/run.js` runs `dist/main.js` on a local engine (4.3.4) for 1,500 ticks and
   fails on errors, bucket < 1000, no creeps, RCL < 2 or missing stats. Baseline about RCL 2,
   16 creeps, avgCpu 14.

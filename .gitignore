@@ -7,5 +7,5 @@ screeps.json
 .nyc_output
 .tscache
 test/scenario/server
-infra/.env
 validate.log
+.ai/runs/

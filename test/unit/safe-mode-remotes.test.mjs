@@ -30,11 +30,11 @@ const stubs = {
 	'room-intel': {getRoomIntel: () => ({isSourceKeeperRoom: () => false})},
 	'room-defense': {ENEMY_STRENGTH_NORMAL: 2},
 };
-stubs['utils/safe-room'] = load('../src/utils/safe-room.ts', stubs);
-stubs['operation/operation'] = load('../src/operation/operation.ts', stubs);
-stubs['spawn-role/spawn-role'] = load('../src/spawn-role/spawn-role.ts', stubs);
-const {default: RemoteMiningOperation} = load('../src/operation/remote-mining.ts', stubs);
-const {default: RemoteMiningSpawnRole} = load('../src/spawn-role/remote-mining.ts', stubs);
+stubs['utils/safe-room'] = load('../../src/utils/safe-room.ts', stubs);
+stubs['operation/operation'] = load('../../src/operation/operation.ts', stubs);
+stubs['spawn-role/spawn-role'] = load('../../src/spawn-role/spawn-role.ts', stubs);
+const {default: RemoteMiningOperation} = load('../../src/operation/remote-mining.ts', stubs);
+const {default: RemoteMiningSpawnRole} = load('../../src/spawn-role/remote-mining.ts', stubs);
 
 const enemies = (damage = 1000, heal = 500, attack = 20) => ({safe: false, expires: 100_000, damage, heal, parts: {attack}});
 

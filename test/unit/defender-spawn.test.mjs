@@ -28,8 +28,8 @@ function load(path, stubs) {
 	return module.exports.default;
 }
 
-const RoomDefense = load('../src/room-defense.ts', {});
-const SpawnRole = load('../src/spawn-role/room-defense.ts', {
+const RoomDefense = load('../../src/room-defense.ts', {});
+const SpawnRole = load('../../src/spawn-role/room-defense.ts', {
 	'spawn-role/spawn-role': {default: class {
 		cacheEmptySpawnOptionsFor(room, ttl, callback) {
 			return callback();

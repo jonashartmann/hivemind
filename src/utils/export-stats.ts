@@ -1,6 +1,6 @@
 /**
  * Writes a compact snapshot of the bot's state to Memory.stats every tick,
- * for the external exporter (infra/exporter) to read via the Screeps API.
+ * for an external stats exporter to read via the Screeps API.
  */
 
 import cache from 'utils/cache';

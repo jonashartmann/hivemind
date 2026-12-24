@@ -6,7 +6,7 @@ import {appendFileSync, writeFileSync} from 'node:fs';
 const steps = [
 	['typecheck', 'npm run typecheck'],
 	['lint', 'npm run lint:changed'],
-	['unit tests', 'node --test \'infra/exporter/*.test.mjs\' \'swarm/*.test.mjs\''],
+	['unit tests', 'node --test \'test/unit/*.test.mjs\''],
 	['build', 'npm run build'],
 	['scenario', 'npm run scenario'],
 ];
@@ -23,7 +23,7 @@ for (const [name, cmd] of steps) {
 	if (r.status === 0) {
 		const summary = name === 'lint' ? lines.find(l => l.startsWith('lint:')) : '';
 		console.log(`ok   ${name} (${secs}s)${summary ? ' ' + summary : ''}`);
-		for (const l of lines) if (l.startsWith('{"ticks"')) console.log(l);
+		for (const l of lines) if (l.startsWith('{"ticks"') || l.startsWith('{"gate"')) console.log(l);
 		continue;
 	}
 

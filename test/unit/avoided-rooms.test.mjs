@@ -37,18 +37,18 @@ function load(path, stubs) {
 Object.assign(globalThis, {Game: {time: 100, myRooms: [{controller: {level: 6}}], operationsByType: {mining: {}}, creepsByRole: {}}});
 const rooms = {boss: ['W5N5'], player: ['W6N6']};
 const playerIntel = {get: userName => ({getAllOwnedRooms: () => rooms[userName] ?? []})};
-const provocation = load('../src/utils/provocation.ts', {
+const provocation = load('../../src/utils/provocation.ts', {
 	hivemind: {default: hivemind},
 	'utils/cache': {default: {inHeap: (key, maxAge, generate) => generate()}},
 	'utils/container': {default: {get: () => playerIntel}},
 	'room-intel': {getRoomIntel: roomName => ({getRcl: () => (roomName === 'W5N5' ? 8 : 6)})},
 });
 
-const {default: CombatManager} = load('../src/creep/combat-manager.ts', {
+const {default: CombatManager} = load('../../src/creep/combat-manager.ts', {
 	hivemind: {default: hivemind},
 	'utils/provocation': provocation,
 });
-const {default: BrawlerRole} = load('../src/role/brawler.ts', {
+const {default: BrawlerRole} = load('../../src/role/brawler.ts', {
 	hivemind: {default: hivemind},
 	'utils/provocation': provocation,
 	'utils/container': {default: {get: () => combatManager}},
@@ -175,7 +175,7 @@ for (const [isMine, move] of [[false, 'interRoomTravel'], [true, 'performKitingM
 	});
 }
 
-const {default: BrawlerSpawnRole} = load('../src/spawn-role/brawler.ts', {
+const {default: BrawlerSpawnRole} = load('../../src/spawn-role/brawler.ts', {
 	'utils/serialization': {encodePosition: position => position.roomName},
 });
 

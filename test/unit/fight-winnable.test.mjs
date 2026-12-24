@@ -44,8 +44,8 @@ function load(path, stubs) {
 	return module.exports.default;
 }
 
-load('../src/prototype/creep.military.ts', {hivemind: {default: hivemind}});
-const RoomDefense = load('../src/room-defense.ts', {
+load('../../src/prototype/creep.military.ts', {hivemind: {default: hivemind}});
+const RoomDefense = load('../../src/room-defense.ts', {
 	hivemind: {default: hivemind},
 	'utils/cache': {default: {inHeap: (key, ttl, callback) => callback()}},
 });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {roomsHaveTerminalConnection} from '../src/utils/terminal-connection.ts';
+import {roomsHaveTerminalConnection} from '../../src/utils/terminal-connection.ts';
 
 test('returns true when STRUCTURE_TERMINAL_NODE is absent (engine 4.3.4)', () => {
 	assert.equal(roomsHaveTerminalConnection('W1N1', 'W2N1'), true);

@@ -90,7 +90,7 @@ const range = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
 			break;
 		}
 
-		// Must not start with {"ticks": the swarm scripts read that line as the baseline result.
+		// Must not start with {"ticks": tooling reads that line as the baseline result.
 		console.log(JSON.stringify(WEAK
 			? {scenario: 'weak-attack', brawler: !failure, ticks}
 			: {scenario: 'boosted-attack', safeMode: !failure, ticks, closest}));

@@ -17,7 +17,7 @@ Object.assign(globalThis, Object.fromEntries(constants.map(name => [name, name])
 	},
 });
 
-const source = readFileSync(new URL('../src/process/rooms/owned/defense.ts', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../../src/process/rooms/owned/defense.ts', import.meta.url), 'utf8');
 const {outputText} = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020}});
 const stubs = {
 	hivemind: {default: {relations: {isAlly: name => name === 'friend'}}},

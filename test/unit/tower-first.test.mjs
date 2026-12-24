@@ -44,13 +44,13 @@ function load(path, stubs = {}) {
 }
 
 const roomDefense = {ENEMY_STRENGTH_NONE: 0, ENEMY_STRENGTH_NORMAL: 2};
-const BuilderRole = load('../src/role/builder.ts', {
+const BuilderRole = load('../../src/role/builder.ts', {
 	'room-defense': roomDefense,
 	hivemind: {default: {settings: {get: () => 100_000}}},
-	utilities: {default: load('../src/utilities.ts')},
+	utilities: {default: load('../../src/utilities.ts')},
 	'utils/cache': {default: {inHeap: (key, ttl, callback) => callback(), inObject: (object, key, ttl, callback) => callback()}},
 });
-const RoomManager = load('../src/room/room-manager.ts', {
+const RoomManager = load('../../src/room/room-manager.ts', {
 	'room-defense': roomDefense,
 	'utils/persistent-feature-flag': {
 		default: class {

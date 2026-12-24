@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {getHaulerEnergyLimit} from '../src/utils/hauler-energy.ts';
+import {getHaulerEnergyLimit} from '../../src/utils/hauler-energy.ts';
 
 test('limits hauler energy, lower when short of haulers', () => {
 	assert.equal(getHaulerEnergyLimit(1100, 783, false), 990);
