@@ -285,10 +285,9 @@ export default class CombatManager {
 		const isAvoided = hivemind.settings.get('avoidedRooms').includes(creep.room.name);
 
 		for (const enemyName in creep.room.enemyCreeps) {
-			if (hivemind.relations.isAlly(enemyName)) continue;
+			if (hivemind.relations.isAlly(enemyName) || mustNotProvoke(enemyName, creep.room)) continue;
 
-			const onlyArmed = (isAvoided && enemyName !== 'Invader' && enemyName !== 'Source Keeper')
-				|| mustNotProvoke(enemyName, creep.room);
+			const onlyArmed = isAvoided && enemyName !== 'Invader' && enemyName !== 'Source Keeper';
 
 			for (const target of creep.room.enemyCreeps[enemyName]) {
 				if (creep.pos.getRangeTo(target) > maxRange) continue;

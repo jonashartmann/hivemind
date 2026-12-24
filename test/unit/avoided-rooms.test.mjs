@@ -35,12 +35,14 @@ function load(path, stubs) {
 
 // `boss` owns an RCL 8 room, we only have RCL 6.
 Object.assign(globalThis, {Game: {time: 100, myRooms: [{controller: {level: 6}}], operationsByType: {mining: {}}, creepsByRole: {}}});
-const rooms = {boss: ['W5N5'], player: ['W6N6']};
+const rooms = {boss: ['W5N5'], player: ['W6N6'], rival: ['W6N6']};
+Memory.strongerPlayers = {rival: 1};
 const playerIntel = {get: userName => ({getAllOwnedRooms: () => rooms[userName] ?? []})};
 const provocation = load('../../src/utils/provocation.ts', {
 	hivemind: {default: hivemind},
 	'utils/cache': {default: {inHeap: (key, maxAge, generate) => generate()}},
 	'utils/container': {default: {get: () => playerIntel}},
+	'utils/account': {getUsername: () => 'me'},
 	'room-intel': {getRoomIntel: roomName => ({getRcl: () => (roomName === 'W5N5' ? 8 : 6)})},
 });
 
@@ -141,9 +143,31 @@ boosted.body[0].boost = 'UH';
 
 const names = creep => new CombatManager().getNearbyTargets(creep).map(target => target.name).sort();
 
-test('only armed creeps of stronger players are targets outside our rooms', () => {
+test('nothing of stronger players is a target outside our rooms', () => {
 	const creep = attacker('W2N2', [bossWorker, bossClaimer, bossMelee, boosted, worker], [bossTower]);
-	assert.deepEqual(names(creep), ['bossMelee', 'worker']);
+	assert.deepEqual(names(creep), ['worker']);
+});
+
+// Unknown, remembered and higher-RCL player.
+for (const userName of ['stranger', 'rival', 'boss']) {
+	const theirs = [creepWith('theirWorker', userName, 'work'), creepWith('theirMelee', userName, 'attack')];
+	const theirTower = {name: 'theirTower', hits: 1, owner: {username: userName}};
+
+	for (const roomName of ['W1N1', 'W2N2']) {
+		test(`nothing of ${userName} is a target in ${roomName}`, () => {
+			assert.deepEqual(names(attacker(roomName, theirs, [theirTower])), []);
+		});
+	}
+
+	test(`everything of ${userName} is a target in our rooms`, () => {
+		assert.deepEqual(names(attacker('W2N2', theirs, [theirTower], true)), ['theirMelee', 'theirTower', 'theirWorker']);
+	});
+}
+
+test('only invaders are targets while segment memory is not ready', () => {
+	hivemind.segmentMemory.isReady = () => false;
+	assert.deepEqual(names(attacker('W2N2', [invader, worker, melee, bossWorker], structures)), ['core', 'invader', 'road']);
+	hivemind.segmentMemory.isReady = () => true;
 });
 
 test('everything of stronger players is a target in our rooms', () => {
@@ -177,6 +201,7 @@ for (const [isMine, move] of [[false, 'interRoomTravel'], [true, 'performKitingM
 
 const {default: BrawlerSpawnRole} = load('../../src/spawn-role/brawler.ts', {
 	'utils/serialization': {encodePosition: position => position.roomName},
+	'utils/provocation': {isReservedByStrongerPlayer: () => false},
 });
 
 for (const [strongPlayer, count] of [[true, 0], [false, 1]]) {

@@ -7,6 +7,7 @@ import hivemind from 'hivemind';
 import NavMesh from 'utils/nav-mesh';
 import SpawnRole from 'spawn-role/spawn-role';
 import {encodePosition, decodePosition} from 'utils/serialization';
+import {isReservedByStrongerPlayer} from 'utils/provocation';
 
 interface BrawlerSpawnOption extends SpawnOption {
 	targetPos?: string;
@@ -85,7 +86,7 @@ export default class BrawlerSpawnRole extends SpawnRole {
 			// Don't send defenders against stronger players.
 			const hasStrongEnemy = operation.getRoomsOnPath().some(roomName => {
 				const enemies = Memory.rooms[roomName]?.enemies;
-				return enemies?.strongPlayer && enemies.expires > Game.time;
+				return (enemies?.strongPlayer && enemies.expires > Game.time) || isReservedByStrongerPlayer(roomName);
 			});
 			if (hasStrongEnemy) continue;
 

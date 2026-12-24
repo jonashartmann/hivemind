@@ -5,6 +5,12 @@ import ts from 'typescript';
 
 Object.assign(globalThis, {
 	OK: 0,
+	ATTACK: 'attack',
+	RoomPosition: class {
+		constructor(x, y, roomName) {
+			this.roomName = roomName;
+		}
+	},
 	MOVE: 'move',
 	CLAIM: 'claim',
 	BODYPART_COST: {move: 50, claim: 600},
@@ -17,6 +23,7 @@ Object.assign(globalThis, {
 	_: {
 		filter: (object, predicate) => Object.values(object).filter(predicate),
 		sample: list => list[0],
+		size: list => list.length,
 		sum: (list, iteratee) => list.reduce((total, item) => total + iteratee(item), 0),
 	},
 });
@@ -29,8 +36,8 @@ const hivemind = {
 
 // `boss` owns an RCL 8 room, we only have RCL 6.
 globalThis.Game = {time: 100, gcl: {level: 2}, rooms: {}, myRooms: [{controller: {level: 6}}], creepsByRole: {}, cpu: {getUsed: () => 0}};
-const ownedRooms = {boss: ['W8N8'], friend: ['W8N8'], me: ['W8N8'], player: ['W6N6']};
-const reservers = {strong: 'boss', weak: 'player', invader: 'Invader', ally: 'friend', own: 'me', free: null};
+const ownedRooms = {boss: ['W8N8'], friend: ['W8N8'], me: ['W8N8'], player: ['W6N6'], rival: ['W6N6']};
+const reservers = {strong: 'boss', unknown: 'stranger', remembered: 'rival',weak: 'player', invader: 'Invader', ally: 'friend', own: 'me', free: null};
 const getRoomIntel = roomName => {
 	assert.ok(memoryReady, 'room intel is not available');
 	return {
@@ -73,7 +80,7 @@ const {default: ExpandProcess} = load('../../src/process/strategy/expand.ts', {
 
 test('only reservations of stronger players count', () => {
 	for (const roomName of Object.keys(reservers)) {
-		assert.equal(provocation.isReservedByStrongerPlayer(roomName), roomName === 'strong', roomName);
+		assert.equal(provocation.isReservedByStrongerPlayer(roomName), ['strong', 'unknown', 'remembered'].includes(roomName), roomName);
 	}
 });
 
@@ -85,7 +92,7 @@ test('nothing counts while segment memory is not ready', () => {
 
 for (const [roomName, count] of [['strong', 0], ['weak', 1], ['invader', 1]]) {
 	test(`${count} claimer spawn options for a room with a ${roomName} reservation`, () => {
-		Game.operationsByType = {mining: {['mine:' + roomName]: {getPaths: () => []}}};
+		Game.operationsByType = {mining: {['mine:' + roomName]: {getPaths: () => [], getRoomsOnPath: () => [roomName]}}};
 		Memory.rooms[roomName] = {};
 		const spawnRole = new RemoteMiningSpawnRole();
 		spawnRole.getClaimerCreepBody = () => ['claim', 'claim', 'move', 'move'];
@@ -121,7 +128,7 @@ const attacks = {
 };
 
 for (const [name, attack] of Object.entries(attacks)) {
-	for (const [reserver, ready, calls] of [['boss', true, []], ['player', true, ['attackController']], ['player', false, []]]) {
+	for (const [reserver, ready, calls] of [['boss', true, []], ['stranger', true, []], ['rival', true, []],['player', true, ['attackController']], ['player', false, []]]) {
 		test(`${name} on a reservation of ${reserver}, memory ready: ${ready}`, () => {
 			memoryReady = ready;
 			const creep = creepFacing(reserver);
@@ -130,6 +137,78 @@ for (const [name, attack] of Object.entries(attacks)) {
 			memoryReady = true;
 		});
 	}
+}
+
+Memory.strongerPlayers = {rival: 1};
+
+for (const name of ['performClaim', 'attackMilitaryTarget']) {
+	for (const [owner, calls] of [['boss', []], ['stranger', []], ['rival', []], ['player', ['attackController']]]) {
+		test(`${name} on a controller owned by ${owner}`, () => {
+			const creep = creepFacing(null);
+			Object.assign(creep.controller, {owner: {username: owner}, reservation: undefined});
+			// The brawler stops here if `attackController` succeeds.
+			creep.attackController = () => {
+				creep.calls.push('attackController');
+				return OK;
+			};
+
+			attacks[name](creep);
+			assert.deepEqual(creep.calls, calls);
+		});
+	}
+}
+
+const {default: BrawlerSpawnRole} = load('../../src/spawn-role/brawler.ts', {
+	...stubs,
+	'utils/serialization': {encodePosition: position => position.roomName},
+});
+
+for (const [path, count] of [[['strong', 'weak'], 0], [['weak'], 1]]) {
+	test(`${count} brawler and claimer spawn options with path ${path.join(', ')}`, () => {
+		Memory.rooms = {weak: {}};
+		Game.operationsByType = {mining: {'mine:weak': {
+			isUnderAttack: () => true,
+			hasInvaderCore: () => false,
+			needsDismantler: () => false,
+			isProfitable: () => true,
+			getTotalEnemyData: () => ({}),
+			getPaths: () => [],
+			getRoomsOnPath: () => path,
+		}}};
+
+		const brawlerRole = new BrawlerSpawnRole();
+		brawlerRole.isActivelyUsedSource = () => true;
+		brawlerRole.getDefenseCreepSize = () => 1;
+		const brawlerOptions = [];
+		brawlerRole.getRemoteDefenseSpawnOptions({
+			memory: {},
+			getRemoteHarvestSourcePositions: () => [{roomName: 'weak'}],
+			getEffectiveAvailableEnergy: () => 10_000,
+		}, brawlerOptions);
+
+		const claimerRole = new RemoteMiningSpawnRole();
+		claimerRole.getClaimerCreepBody = () => ['claim', 'claim', 'move', 'move'];
+		const claimerOptions = [];
+		claimerRole.addClaimerSpawnOptions({energyCapacityAvailable: 1300}, claimerOptions, {roomName: 'weak'});
+
+		assert.deepEqual([brawlerOptions.length, claimerOptions.length], [count, count]);
+	});
+}
+
+const {default: DefenseProcess} = load('../../src/process/rooms/owned/defense.ts');
+
+for (const [userName, winnable, recorded] of [['boss', false, true], ['boss', true, false], ['Invader', false, false], ['friend', false, false]]) {
+	test(`attack by ${userName}, winnable: ${winnable}, recorded: ${recorded}`, () => {
+		delete Memory.strongerPlayers;
+		const process = Object.create(DefenseProcess.prototype);
+		process.room = {
+			enemyCreeps: {[userName]: [{owner: {username: userName}, isDangerous: () => true}]},
+			defense: {isFightWinnable: () => winnable},
+		};
+
+		process.rememberStrongerPlayers();
+		assert.deepEqual(Memory.strongerPlayers, recorded ? {[userName]: 100} : undefined);
+	});
 }
 
 test('expansion skips rooms reserved by a stronger player', () => {
