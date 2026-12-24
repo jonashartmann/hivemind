@@ -3,6 +3,8 @@
  * for the external exporter (infra/exporter) to read via the Screeps API.
  */
 
+import cache from 'utils/cache';
+
 declare global {
 	interface Memory {
 		stats: BotStats;
@@ -14,7 +16,12 @@ declare global {
 		gcl: {level: number; progress: number; progressTotal: number};
 		credits: number;
 		creeps: Record<string, number>;
-		rooms: Record<string, {rcl: number; progress: number; progressTotal: number; energyAvailable: number; energyCapacity: number; storedEnergy: number}>;
+		rooms: Record<string, {
+			rcl: number; progress: number; progressTotal: number; energyAvailable: number; energyCapacity: number; storedEnergy: number;
+			towers: number; towerEnergyMin: number;
+			safeMode: number; safeModeCooldown: number; safeModeAvailable: number;
+			rampartsSealed?: number; rampartHitsMin?: number;
+		}>;
 		processes: Record<string, number>;
 		// Fights seen in the last FIGHT_MEMORY ticks, so a once-a-minute poll does not miss short raids.
 		// defense: our rooms with player attackers (strength >= 2); offense: rooms outside ours where our creeps damaged another player's creeps or structures last tick.
@@ -105,6 +112,18 @@ export default function exportStats() {
 		const strength = players.length > 0 ? room.defense.getEnemyStrength() : 0;
 		if (strength >= 2) defense[room.name] = {strength, players: players.filter(name => name !== 'Invader')};
 
+		const towers = room.myStructuresByType[STRUCTURE_TOWER] ?? [];
+		// Checking every planned rampart is too expensive to do each tick.
+		// The planner is missing right after a global reset, which would read as sealed.
+		const ramparts = room.roomPlanner && cache.inHeap(`rampartStats:${String(room.name)}`, 50, () => {
+			// May hold the 0 other callers cached before the planner was loaded.
+			cache.removeFromHeap(`weakestWallStrength:${String(room.name)}`);
+			return {
+				rampartsSealed: room.defense.isWallIntact() ? 1 : 0,
+				rampartHitsMin: room.defense.getLowestWallStrength() ?? 0,
+			};
+		});
+
 		rooms[room.name] = {
 			rcl: room.controller.level,
 			progress: room.controller.progress,
@@ -112,6 +131,12 @@ export default function exportStats() {
 			energyAvailable: room.energyAvailable,
 			energyCapacity: room.energyCapacityAvailable,
 			storedEnergy: room.storage?.store.energy ?? 0,
+			towers: towers.length,
+			towerEnergyMin: towers.length > 0 ? Math.min(...towers.map(tower => tower.store.energy)) : 0,
+			safeMode: room.controller.safeMode ?? 0,
+			safeModeCooldown: room.controller.safeModeCooldown ?? 0,
+			safeModeAvailable: room.controller.safeModeAvailable,
+			...ramparts,
 		};
 	}
 
