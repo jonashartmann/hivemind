@@ -440,11 +440,17 @@ export default class BrawlerRole extends Role {
 		}
 
 		// Simple Room defenders. Look for enemies and engage.
+		const enemies: Creep[] = [];
 		for (const username in creep.room.enemyCreeps || {}) {
 			if (hivemind.relations.isAlly(username) || mustNotProvoke(username, creep.room)) continue;
 
-			const hostiles = creep.room.enemyCreeps[username];
-			creep.whenInRange(1, hostiles[0], () => {}, {allowDanger: true});
+			enemies.push(..._.filter(creep.room.enemyCreeps[username], enemy => enemy.isDangerous()));
+		}
+
+		const closestEnemy = creep.pos.findClosestByRange(enemies);
+		if (closestEnemy) {
+			creep.whenInRange(1, closestEnemy, () => null, {allowDanger: true});
+			return;
 		}
 
 		creep.whenInRange(10, new RoomPosition(25, 25, creep.pos.roomName), () => {});
