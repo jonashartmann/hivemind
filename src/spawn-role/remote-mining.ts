@@ -203,7 +203,7 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 		options.push({
 			unitType: 'hauler',
 			size: maxHaulerSize,
-			isShort: room.controller.level >= 4 && !room.storage && !room.terminal
+			isShort: room.controller.level >= 3 && !room.storage && !room.terminal
 				&& currentCarryParts < maximumNeededCarryParts / 2,
 			priority: 3,
 			weight: 0,
