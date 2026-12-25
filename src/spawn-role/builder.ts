@@ -1,9 +1,13 @@
 /* global FIND_MY_CONSTRUCTION_SITES MOVE WORK CARRY */
+/* global STRUCTURE_SPAWN STRUCTURE_TOWER */
 
 import BodyBuilder, {MOVEMENT_MODE_ROAD} from 'creep/body-builder';
 import cache from 'utils/cache';
 import SpawnRole from 'spawn-role/spawn-role';
 import {ENEMY_STRENGTH_NORMAL} from 'room-defense';
+
+// About 3 builders at RCL 3.
+const BASE_BUILDER_WORK_PARTS = 10;
 
 interface BuilderSpawnOption extends SpawnOption {
 	size: number;
@@ -30,10 +34,17 @@ export default class BuilderSpawnRole extends SpawnRole {
 			const availableEnergy = room.getEffectiveAvailableEnergy();
 			// @todo Use target wall health to determine if we need stronger ramparts.
 			const needsStrongerRamparts = room.terminal && this.getLowestRampartValue(room) < 3_000_000 && availableEnergy > 10_000;
-			const needsBuildings = room.find(FIND_MY_CONSTRUCTION_SITES).length > 0;
+			const sites = room.find(FIND_MY_CONSTRUCTION_SITES);
+			const needsBuildings = sites.length > 0;
+			// Without storage, builders above the base number wait for remote mining.
+			const canWait = !room.storage && !room.terminal
+				&& numberWorkParts >= BASE_BUILDER_WORK_PARTS
+				&& !sites.some(site => site.structureType === STRUCTURE_SPAWN || site.structureType === STRUCTURE_TOWER)
+				&& !room.defense.needsCoreRamparts();
+			const priority = (needsStrongerRamparts || needsBuildings) ? 4 : 3;
 
 			return [{
-				priority: (needsStrongerRamparts || needsBuildings) ? 4 : 3,
+				priority: canWait ? 2 : priority,
 				weight: 0.5,
 				size: room.isEvacuating() ? 3 : null,
 			}];
