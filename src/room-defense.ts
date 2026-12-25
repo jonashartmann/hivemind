@@ -1,5 +1,5 @@
-/* global STRUCTURE_RAMPART ATTACK RANGED_ATTACK HEAL CLAIM MOVE TOUGH CARRY
-LOOK_STRUCTURES */
+/* global STRUCTURE_RAMPART STRUCTURE_SPAWN STRUCTURE_TOWER STRUCTURE_STORAGE
+ATTACK RANGED_ATTACK HEAL CLAIM MOVE TOUGH CARRY */
 
 import cache from 'utils/cache';
 import hivemind from 'hivemind';
@@ -32,6 +32,9 @@ export type EnemyStrength = typeof ENEMY_STRENGTH_NONE
 	| typeof ENEMY_STRENGTH_NORMAL
 	| typeof ENEMY_STRENGTH_STRONG
 	| typeof ENEMY_STRENGTH_DEADLY;
+
+// Target for ramparts on spawns, towers and storage while safe mode is on cooldown.
+const CORE_RAMPART_HITS = 2_000_000;
 
 const partStrength = {
 	[ATTACK]: ATTACK_POWER,
@@ -124,6 +127,40 @@ export default class RoomDefense {
 
 			return false;
 		});
+	}
+
+	/**
+	 * Gets the structures that get their own rampart while safe mode is on cooldown.
+	 */
+	getCoreStructures(): Structure[] {
+		const structures = this.room.myStructuresByType;
+
+		return [
+			...(structures[STRUCTURE_SPAWN] || []),
+			...(structures[STRUCTURE_TOWER] || []),
+			...(structures[STRUCTURE_STORAGE] || []),
+		];
+	}
+
+	coversCoreStructure(pos: RoomPosition): boolean {
+		return this.getCoreStructures().some(structure => structure.pos.isEqualTo(pos));
+	}
+
+	getCoreRampartHits(rampart: Structure): number {
+		return Math.min(CORE_RAMPART_HITS, rampart.hitsMax);
+	}
+
+	/**
+	 * Checks if a core rampart is missing or too weak while we can't use safe mode again.
+	 */
+	needsCoreRamparts(): boolean {
+		if (this.room.controller.level < 4 || !this.hasSafeModeCooldown()) return false;
+
+		const ramparts = this.room.myStructuresByType[STRUCTURE_RAMPART] || [];
+
+		return this.getCoreStructures().some(structure => !ramparts.some(
+			rampart => rampart.pos.isEqualTo(structure.pos) && rampart.hits >= this.getCoreRampartHits(rampart),
+		));
 	}
 
 	/**

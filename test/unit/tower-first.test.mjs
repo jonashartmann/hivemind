@@ -67,7 +67,7 @@ for (const [name, strength] of [['NONE', 0], ['DEADLY', 4]]) {
 			name: 'W1N1',
 			memory: {},
 			controller: {level: 3},
-			defense: {getEnemyStrength: () => strength, getDesiredWallStrength: () => 100_000},
+			defense: {getEnemyStrength: () => strength, getDesiredWallStrength: () => 100_000, hasSafeModeCooldown: () => false},
 			structures: [rampart],
 			find: () => [site],
 			getCreepsWithOrder: () => [],

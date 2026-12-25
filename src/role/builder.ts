@@ -356,7 +356,7 @@ export default class BuilderRole extends Role {
 			}
 
 			// For many decaying structures, we don't care if they're "almost" full.
-			if ((target.structureType === STRUCTURE_ROAD || target.structureType === STRUCTURE_RAMPART || target.structureType === STRUCTURE_CONTAINER) && target.hits / (option.maxHealth || target.hitsMax) > 0.9) {
+			if ((target.structureType === STRUCTURE_ROAD || target.structureType === STRUCTURE_RAMPART || target.structureType === STRUCTURE_CONTAINER) && target.hits / (option.maxHealth || target.hitsMax) > 0.9 && !this.isWeakCoreRampart(target)) {
 				continue;
 			}
 
@@ -388,6 +388,7 @@ export default class BuilderRole extends Role {
 					structure.structureType === STRUCTURE_RAMPART
 					&& creep.room.roomPlanner
 					&& !creep.room.roomPlanner.isPlannedLocation(structure.pos, 'rampart')
+					&& !creep.room.defense.coversCoreStructure(structure.pos)
 				) {
 					// Let old ramparts decay naturally.
 					return false;
@@ -417,6 +418,8 @@ export default class BuilderRole extends Role {
 	getStructureMaxHits(structure: Structure<BuildableStructureConstant>): number {
 		if (structure.structureType !== STRUCTURE_WALL && structure.structureType !== STRUCTURE_RAMPART) return structure.hitsMax;
 	
+		if (this.isExposedCoreRampart(structure)) return structure.room.defense.getCoreRampartHits(structure);
+
 		let maxHealth = structure.room.defense.getDesiredWallStrength();
 		if (
 			structure.structureType === STRUCTURE_WALL
@@ -446,6 +449,16 @@ export default class BuilderRole extends Role {
 		return maxHealth;
 	}
 
+	isExposedCoreRampart(structure: Structure): boolean {
+		return structure.structureType === STRUCTURE_RAMPART
+			&& structure.room.defense.hasSafeModeCooldown()
+			&& structure.room.defense.coversCoreStructure(structure.pos);
+	}
+
+	isWeakCoreRampart(structure: Structure): boolean {
+		return this.isExposedCoreRampart(structure) && structure.hits < structure.room.defense.getCoreRampartHits(structure);
+	}
+
 	/**
 	 * Modifies basic repair order for defense structures.
 	 *
@@ -462,12 +475,14 @@ export default class BuilderRole extends Role {
 
 		// Walls and ramparts get repaired up to a certain health level.
 		let maxHealth = this.getStructureMaxHits(target);
+		const isWeakCore = this.isWeakCoreRampart(target);
 
 		if (
 			(!creep.room.roomPlanner
 			|| (!creep.room.roomPlanner.isPlannedLocation(target.pos, 'wall.blocker')
 			&& !creep.room.roomPlanner.isPlannedLocation(target.pos, 'wall.deco')))
 			&& target.hits >= maxHealth * 0.9 && target.hits < target.hitsMax
+			&& !isWeakCore
 		) {
 			// This has really low priority.
 			option.priority = creep.room.controller.level < 8 ? -1 : 0;
@@ -502,6 +517,9 @@ export default class BuilderRole extends Role {
 				option.priority++;
 			}
 		}
+
+		// Core ramparts come before the outer line, unless that is about to decay.
+		if (isWeakCore && option.priority > 0) option.priority += 2;
 	}
 
 	/**

@@ -24,7 +24,9 @@ export default class TowerDestination extends StructureDestination<TowerDestinat
 		return this.cacheEmptyTaskListFor('', 25, () => {
 			const options: TowerDestinationTask[] = [];
 
-			const unfilledTowers = _.filter(this.room.myStructuresByType[STRUCTURE_TOWER], structure => structure.store[RESOURCE_ENERGY] < structure.store.getCapacity(RESOURCE_ENERGY) * 0.8);
+			// Keep towers fuller while we can't use safe mode again.
+			const refillBelow = this.room.defense.hasSafeModeCooldown() ? 0.95 : 0.8;
+			const unfilledTowers = _.filter(this.room.myStructuresByType[STRUCTURE_TOWER], structure => structure.store[RESOURCE_ENERGY] < structure.store.getCapacity(RESOURCE_ENERGY) * refillBelow);
 
 			for (const tower of unfilledTowers) {
 				const option: TowerDestinationTask = {

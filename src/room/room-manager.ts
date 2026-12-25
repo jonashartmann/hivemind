@@ -139,6 +139,12 @@ export default class RoomManager {
 			// Figure out if a road, container or rampart has decayed and needs rebuilding.
 			this.periodicallyCheckDecayingStructures();
 
+			// Core ramparts are not part of the room plan, and can't wait for that.
+			if (this.room.defense.needsCoreRamparts()) {
+				this.initializeStructureInformation();
+				this.buildCoreRamparts();
+			}
+
 			// Otherwise, we're done here.
 			return;
 		}
@@ -494,11 +500,22 @@ export default class RoomManager {
 		// room of ours is safemoded.
 		const currentSafemode = this.room.controller.safeMode ?? 0;
 		if (this.room.controller.level >= 3 && (currentSafemode < 2000 || this.room.controller.safeModeCooldown)) {
+			// Protect core structures first while we can't use safe mode again.
+			if (this.room.controller.level >= 4 && this.room.defense.hasSafeModeCooldown()) {
+				this.buildCoreRamparts();
+			}
+
 			// Make sure all requested main ramparts are built.
 			this.buildPlannedStructures('rampart', STRUCTURE_RAMPART, pos => !this.roomPlanner.isPlannedLocation(pos, 'rampart.ramp'));
 
 			// Make sure all on-ramps are built as well.
 			this.buildPlannedStructures('rampart', STRUCTURE_RAMPART);
+		}
+	}
+
+	buildCoreRamparts() {
+		for (const structure of this.room.defense.getCoreStructures()) {
+			this.tryBuild(structure.pos, STRUCTURE_RAMPART);
 		}
 	}
 
@@ -527,7 +544,8 @@ export default class RoomManager {
 			);
 			const unwantedRamparts = hivemind.settings.get('dismantleUnwantedRamparts') ? _.filter(
 				this.room.structuresByType[STRUCTURE_RAMPART],
-				structure => !this.roomPlanner.isPlannedLocation(structure.pos, 'rampart'),
+				structure => !this.roomPlanner.isPlannedLocation(structure.pos, 'rampart')
+					&& !this.room.defense.coversCoreStructure(structure.pos),
 			) : [];
 			const unwantedDefenses = [...unwantedWalls, ...unwantedRamparts];
 
