@@ -3,6 +3,7 @@
 /**
  * General spawn order for remote mining creeps:
  * - For each source, in order of distance:
+ *   - Harvesters @3.x first if the source has a container but no harvester
  *   - @todo Defenders (currently get spawned for any active source)
  *   - SK Killers @4.0 (or 1.0 for new rooms, to allow other creeps to spawn)
  *   - Haulers    @3.0 to satisfy current demand
@@ -99,6 +100,12 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 				this.addSkKillerSpawnOptions(room, options, position);
 				if (options.length > 0) return options;
 
+				// Without a harvester, haulers have nothing new to carry.
+				if (this.isMissingHarvester(position)) {
+					this.addHarvesterSpawnOptions(room, options, position);
+					if (options.length > 0) return options;
+				}
+
 				haulerDemand += this.getHaulerDemand(position);
 				this.addHaulerSpawnOptions(room, options, haulerDemand);
 				if (options.length > 0) return options;
@@ -160,6 +167,13 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 	canUseRemoteDespiteInvaderCore(position: RoomPosition): boolean {
 		const operation = Game.operationsByType.mining['mine:' + position.roomName];
 		return operation.hasReservation();
+	}
+
+	isMissingHarvester(position: RoomPosition): boolean {
+		const operation = Game.operationsByType.mining['mine:' + (position.roomName as string)];
+		const targetPos = encodePosition(position);
+
+		return operation.hasContainer(targetPos) && !operation.hasActiveHarvesters(targetPos);
 	}
 
 	getHaulerDemand(position: RoomPosition): number {
@@ -456,7 +470,7 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 			size: (operation.getHarvesterSize(targetPos) || 0) * this.getHarvesterSizeFactor(room),
 		};
 
-		if (isActiveRoom) option.priority += 2;
+		if (isActiveRoom || operation.hasContainer(targetPos)) option.priority += 2;
 
 		const creepSpawnTime = this.getCreepBody(room, option)?.length * CREEP_SPAWN_TIME || 0;
 		const harvesters = _.filter(
