@@ -17,6 +17,7 @@ Object.assign(globalThis, Object.fromEntries(constants.map(name => [name, name])
 		filter: (list, predicate) => Object.values(list ?? {}).filter(predicate ?? Boolean),
 		map: (list, iteratee) => Object.values(list ?? {}).map(iteratee),
 		size: list => Object.keys(list ?? {}).length,
+		each: (list, iteratee) => Object.values(list ?? {}).forEach(iteratee),
 	},
 });
 
@@ -26,7 +27,11 @@ const stubs = {
 	'utils/container': {default: {get: () => ({isFunneling: () => false})}},
 	'role/role': {default: class {}},
 	'role/transporter': {default: class {}},
-	'spawn-role/spawn-role': {default: class {}},
+	'spawn-role/spawn-role': {default: class {
+		cacheEmptySpawnOptionsFor(room, ttl, callback) {
+			return callback();
+		}
+	}},
 	'dispatcher/resource-destination/structure': {default: class {
 		cacheEmptyTaskListFor(key, ttl, callback) {
 			return callback();
@@ -48,6 +53,7 @@ const RoomManager = load('room/room-manager');
 const UpgraderSpawnRole = load('spawn-role/upgrader');
 const BuilderSpawnRole = load('spawn-role/builder');
 const TowerDestination = load('dispatcher/resource-destination/tower');
+const utilities = load('utilities');
 
 const pos = x => ({x, isEqualTo(other) {
 	return this.x === other.x;
@@ -192,6 +198,38 @@ test('builders are still spawned for weak core ramparts', () => {
 	assert.ok(parts({}) > 0);
 	assert.equal(parts({coreHits: 2_000_000}), 0);
 	assert.equal(parts({exposed: false}), 0);
+});
+
+test('without storage, builders above the base number spawn after haulers', () => {
+	const option = ({workParts = 10, sites = [], level = 3, storage = false, terminal = false} = {}) => {
+		const {room} = makeRoom({level});
+		if (!storage) delete room.storage;
+		room.terminal = terminal;
+		room.find = () => sites.map(structureType => ({structureType}));
+		room.creepsByRole.builder = {a: {getActiveBodyparts: () => workParts}};
+		room.getEffectiveAvailableEnergy = () => 500_000;
+		const role = new BuilderSpawnRole();
+		role.getLowestRampartValue = () => 3_000_000;
+		return role.getSpawnOptions(room)[0];
+	};
+
+	const hauler = {priority: 3, weight: 0};
+	const winner = setup => (utilities.getBestOption([hauler, option(setup)]) === hauler ? 'hauler' : 'builder');
+
+	for (const sites of [[], ['extension'], ['STRUCTURE_ROAD']]) {
+		assert.equal(winner({sites}), 'hauler');
+		assert.equal(winner({sites, workParts: 0}), 'builder');
+		assert.equal(winner({sites, workParts: 9}), 'builder');
+	}
+
+	assert.equal(winner({sites: ['STRUCTURE_SPAWN']}), 'builder');
+	assert.equal(winner({sites: ['STRUCTURE_ROAD', 'STRUCTURE_TOWER']}), 'builder');
+
+	// Weak core ramparts (RCL 4), then storage or terminal: as before.
+	for (const setup of [{level: 4}, {storage: true}, {terminal: true}]) {
+		assert.equal(option(setup).priority, 3);
+		assert.equal(option({...setup, sites: ['STRUCTURE_ROAD']}).priority, 4);
+	}
 });
 
 test('a tower at 90% is refilled only while exposed', () => {

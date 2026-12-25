@@ -5,12 +5,18 @@ import ts from 'typescript';
 
 Object.assign(globalThis, {
 	CARRY: 'carry',
+	WORK: 'work',
+	BUILD_POWER: 5,
+	HARVEST_POWER: 2,
+	CONTAINER_HITS: 250_000,
+	CONTROLLER_RESERVE_MAX: 5000,
 	CREEP_SPAWN_TIME: 3,
 	STRUCTURE_KEEPER_LAIR: 'keeperLair',
 	RESOURCE_ENERGY: 'energy',
 	_: {
 		filter: (list, predicate) => Object.values(list ?? {}).filter(predicate),
 		map: (list, iteratee) => list.map(iteratee),
+		some: (list, predicate) => Object.values(list ?? {}).some(predicate),
 		sum: list => list.reduce((total, item) => total + item, 0),
 	},
 });
@@ -27,7 +33,12 @@ const stubs = {
 	hivemind: {default: {segmentMemory: {isReady: () => true}}},
 	'utils/cache': {default: {inHeap: (key, ttl, callback) => callback(), inObject: (object, key, ttl, callback) => callback()}},
 	'utils/serialization': {encodePosition: position => position.roomName},
-	'room-intel': {getRoomIntel: () => ({isSourceKeeperRoom: () => false})},
+	'room-intel': {getRoomIntel: () => ({
+		isSourceKeeperRoom: () => false,
+		getReservationStatus: () => Memory.reservation,
+		getSourcePositions: () => [],
+	})},
+	'utils/account': {getUsername: () => 'me'},
 	'room-defense': {ENEMY_STRENGTH_NORMAL: 2},
 };
 stubs['utils/safe-room'] = load('../../src/utils/safe-room.ts', stubs);
@@ -39,7 +50,7 @@ const {default: RemoteMiningSpawnRole} = load('../../src/spawn-role/remote-minin
 const enemies = (damage = 1000, heal = 500, attack = 20) => ({safe: false, expires: 100_000, damage, heal, parts: {attack}});
 
 // Home is W1N1, the remote is W1N3 and the route leads through W1N2.
-function setup({safeMode, strength = 4} = {}) {
+function setup({safeMode, strength = 4, container = true} = {}) {
 	const room = {
 		name: 'W1N1',
 		memory: {},
@@ -60,7 +71,15 @@ function setup({safeMode, strength = 4} = {}) {
 		}
 
 		hasContainer() {
-			return true;
+			return container;
+		}
+
+		getContainer() {
+			return null;
+		}
+
+		getHarvesterSize() {
+			return 6;
 		}
 	})('mine:W1N3');
 	Game.operationsByType.mining['mine:W1N3'] = operation;
@@ -68,6 +87,8 @@ function setup({safeMode, strength = 4} = {}) {
 	const role = new RemoteMiningSpawnRole();
 	role.getMaximumHaulerSize = () => 4;
 	role.getMaximumHaulerBody = () => [];
+	role.getHarvesterSizeFactor = () => 1;
+	role.getHarvesterCreepBody = () => [];
 	return {room, operation, role, options: () => role.getSpawnOptions(room)};
 }
 
@@ -148,3 +169,27 @@ for (const [title, overrides, carryParts, isShort] of [
 		assert.equal(options[0].isShort, isShort);
 	});
 }
+
+const summary = options => options.map(({unitType, priority}) => ({unitType, priority}));
+
+test('a source with a container and no harvester gets a harvester before haulers', () => {
+	const {options} = setup({safeMode: 15_000});
+	assert.deepEqual(summary(options()), [{unitType: 'harvester', priority: 3}]);
+});
+
+test('haulers come first while a harvester is alive', () => {
+	const {options} = setup({safeMode: 15_000});
+	Game.creepsByRole['harvester.remote'] = {a: {memory: {source: 'W1N3'}, ticksToLive: 1500, getActiveBodyparts: () => 6}};
+	assert.deepEqual(summary(options()), [{unitType: 'hauler', priority: 3}]);
+});
+
+test('a source without container and harvester keeps low priority', () => {
+	const {options} = setup({safeMode: 15_000, container: false});
+	assert.deepEqual(summary(options()), [{unitType: 'harvester', priority: 1}]);
+});
+
+test('a foreign reservation blocks the harvester but not haulers', () => {
+	const {options} = setup({safeMode: 15_000});
+	Memory.reservation = {username: 'them', ticksToEnd: 1000};
+	assert.deepEqual(summary(options()), [{unitType: 'hauler', priority: 3}]);
+});
