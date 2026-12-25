@@ -10,13 +10,14 @@ const room = overrides => ({
 	...overrides,
 });
 
-test('reserves energy at RCL 4 without storage while spawn needs energy', () => {
+test('reserves energy from RCL 3 without storage while spawn needs energy', () => {
+	assert.equal(needsSpawnEnergyReserve(room({controller: {level: 3}})), true);
 	assert.equal(needsSpawnEnergyReserve(room()), true);
 });
 
 test('does not reserve energy otherwise', () => {
 	for (const overrides of [
-		{controller: {level: 3}},
+		{controller: {level: 2}},
 		{storage: {}},
 		{terminal: {}},
 		{energyAvailable: 1300},

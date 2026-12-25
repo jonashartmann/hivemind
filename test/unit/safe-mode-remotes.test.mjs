@@ -153,6 +153,23 @@ test('haulers are recorded, claimers are not', () => {
 	assert.deepEqual(room.memory.remoteSafeModeSpawns, {hauler: 1000});
 });
 
+for (const [title, overrides, carryParts, isShort] of [
+	['RCL 3 without storage', {}, 4, true],
+	['RCL 2', {controller: {level: 2}}, 4, false],
+	['RCL 3 with a storage', {storage: {}}, 4, false],
+	['RCL 3 with half of the carry parts', {}, 5, false],
+]) {
+	test(`hauler isShort is ${isShort} at ${title}`, () => {
+		const {role, room} = setup();
+		Object.assign(room, overrides);
+		role.getMaximumCarryParts = () => 10;
+		Game.creepsByRole['hauler.relay'] = [{memory: {sourceRoom: 'W1N1'}, ticksToLive: 1000, getActiveBodyparts: () => carryParts}];
+		const options = [];
+		role.addHaulerSpawnOptions(room, options, 10);
+		assert.equal(options[0].isShort, isShort);
+	});
+}
+
 const summary = options => options.map(({unitType, priority}) => ({unitType, priority}));
 
 test('a source with a container and no harvester gets a harvester before haulers', () => {
