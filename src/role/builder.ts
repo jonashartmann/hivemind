@@ -12,6 +12,7 @@ import utilities from 'utilities';
 import {throttle} from 'utils/throttle';
 import {ENEMY_STRENGTH_NONE, ENEMY_STRENGTH_NORMAL} from 'room-defense';
 import {getResourcesIn} from 'utils/store';
+import {getWantedUpgradeParts, usesUpgradeBudget} from 'utils/upgrade-budget';
 
 interface RepairOrder {
 	type: 'repair';
@@ -180,7 +181,9 @@ export default class BuilderRole extends Role {
 		}
 
 		creep.room.memory.noBuilderNeeded = Game.time;
-		const roomHasTooLittleEnergy = creep.room.storage && creep.room.getEffectiveAvailableEnergy() < 25_000;
+		const roomHasTooLittleEnergy = usesUpgradeBudget(creep.room)
+			? this.getOtherUpgradingParts(creep) >= getWantedUpgradeParts(creep.room)
+			: creep.room.storage && creep.room.getEffectiveAvailableEnergy() < 25_000;
 		const shouldNotUpgrade = creep.room.controller.level === 8 && !balancer.maySpendEnergyOnGpl();
 		const funnelManager = container.get('FunnelManager');
 		const isFunnelingElsewhere = creep.room.terminal && funnelManager.isFunneling() && !funnelManager.isFunnelingTo(creep.room.name) && creep.room.getEffectiveAvailableEnergy() < 100_000;
@@ -205,6 +208,24 @@ export default class BuilderRole extends Role {
 				balancer.recordGplEnergy(amount);
 			}
 		});
+	}
+
+	/**
+	 * Counts WORK parts of upgraders and of other builders that are upgrading.
+	 *
+	 * @param {Creep} creep
+	 *   The builder to leave out.
+	 *
+	 * @return {number}
+	 *   The number of WORK parts.
+	 */
+	getOtherUpgradingParts(creep: BuilderCreep): number {
+		// Leaving out recycling builders makes surplus builders leave one at a time.
+		const builders = _.filter(creep.room.creepsByRole.builder, (other: BuilderCreep) =>
+			other.id !== creep.id && other.memory.upgrading && !other.heapMemory.suicideSpawn);
+
+		return _.sum(creep.room.creepsByRole.upgrader, c => c.getActiveBodyparts(WORK))
+			+ _.sum(builders, c => c.getActiveBodyparts(WORK));
 	}
 
 	/**

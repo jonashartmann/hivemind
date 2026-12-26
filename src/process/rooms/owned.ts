@@ -13,6 +13,7 @@ import RoomOperation from 'operation/room';
 import hivemind, {PROCESS_PRIORITY_LOW, PROCESS_PRIORITY_DEFAULT, PROCESS_PRIORITY_ALWAYS, PROCESS_PRIORITY_HIGH} from 'hivemind';
 import {timeCall} from 'utils/cpu';
 import {getRoomManagerInterval} from 'utils/room-manager-interval';
+import {sampleUpgradeSurplus} from 'utils/upgrade-budget';
 
 declare global {
 	interface Memory {
@@ -138,6 +139,8 @@ export default class OwnedRoomProcess extends Process {
 					priority: PROCESS_PRIORITY_LOW,
 				});
 			});
+
+			sampleUpgradeSurplus(this.room);
 
 			hivemind.runSubProcess('rooms_stats', () => {
 				this.gatherStats();

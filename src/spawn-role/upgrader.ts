@@ -6,9 +6,11 @@ import BodyBuilder, {MOVEMENT_MODE_ROAD, MOVEMENT_MODE_SLOW} from 'creep/body-bu
 import container from 'utils/container';
 import hivemind from 'hivemind';
 import SpawnRole from 'spawn-role/spawn-role';
+import {getUpgradeReserve, getWantedUpgradeParts, usesUpgradeBudget} from 'utils/upgrade-budget';
 
 interface UpgraderSpawnOption extends SpawnOption {
 	mini?: boolean;
+	maxWorkParts?: number;
 }
 
 export default class UpgraderSpawnRole extends SpawnRole {
@@ -22,14 +24,21 @@ export default class UpgraderSpawnRole extends SpawnRole {
 		return this.cacheEmptySpawnOptionsFor(room, 100, () => {
 			const options: UpgraderSpawnOption[] = [];
 			const maxUpgraders = this.getUpgraderAmount(room);
-			const upgraderCount = _.size(_.filter(room.creepsByRole.upgrader, creep => !creep.ticksToLive || creep.ticksToLive > creep.body.length * 3));
+			const upgraders = _.filter(room.creepsByRole.upgrader, creep => !creep.ticksToLive || creep.ticksToLive > creep.body.length * 3);
+			const upgraderCount = _.size(upgraders);
 
 			const priority = this.isCloseToDowngrade(room) ? 5 : 3;
 			if (upgraderCount < maxUpgraders) {
-				options.push({
-					priority,
-					weight: 1,
-				});
+				// The downgrade protection upgrader is not limited by the budget.
+				if (usesUpgradeBudget(room) && this.getBaseUpgraderAmount(room) > 0) {
+					this.addBudgetedOption(room, options, upgraders);
+				}
+				else {
+					options.push({
+						priority,
+						weight: 1,
+					});
+				}
 			}
 
 			if (maxUpgraders === 0 && upgraderCount === 0 && room.controller.progress > room.controller.progressTotal) {
@@ -42,6 +51,33 @@ export default class UpgraderSpawnRole extends SpawnRole {
 			}
 
 			return options;
+		});
+	}
+
+	/**
+	 * Adds an option for as many WORK parts as are missing from the budget.
+	 *
+	 * @param {Room} room
+	 *   The room to add spawn options for.
+	 * @param {Object[]} options
+	 *   A list of spawn options to add to.
+	 * @param {Creep[]} upgraders
+	 *   Upgraders that will stay around for a while.
+	 */
+	addBudgetedOption(room: Room, options: UpgraderSpawnOption[], upgraders: Creep[]) {
+		const wanted = getWantedUpgradeParts(room);
+		const missing = wanted - _.sum(upgraders, creep => creep.getActiveBodyparts(WORK));
+		if (missing < Math.min(5, Math.max(2, wanted / 4))) return;
+
+		// Haulers, remote harvesters and builders usually go first.
+		let priority = 2;
+		if (this.isCloseToDowngrade(room)) priority = 5;
+		else if (upgraders.length === 0 && room.getEffectiveAvailableEnergy() >= getUpgradeReserve(room)) priority = 3;
+
+		options.push({
+			priority,
+			weight: 1,
+			maxWorkParts: Math.ceil(missing),
 		});
 	}
 
@@ -113,6 +149,12 @@ export default class UpgraderSpawnRole extends SpawnRole {
 			return 1;
 		}
 
+		if (usesUpgradeBudget(room)) {
+			// Less than 2 parts never get spawned, leave that to downgrade protection.
+			if (getWantedUpgradeParts(room) < 2) return 0;
+			return Game.cpu.bucket < 5000 ? 1 : 6;
+		}
+
 		const isFunnelingToRoom = room.terminal && funnelManager.isFunnelingTo(room.name);
 
 		// Spawn upgraders depending on stored energy.
@@ -154,7 +196,7 @@ export default class UpgraderSpawnRole extends SpawnRole {
 
 		return (new BodyBuilder())
 			.setWeights({[CARRY]: 1, [WORK]: hasEasyEnergyAccess ? 10 : 1})
-			.setPartLimit(WORK, option.mini ? 2 : (room.controller.level === 8 ? CONTROLLER_MAX_UPGRADE_PER_TICK : MAX_CREEP_SIZE))
+			.setPartLimit(WORK, option.mini ? 2 : (room.controller.level === 8 ? CONTROLLER_MAX_UPGRADE_PER_TICK : (option.maxWorkParts || MAX_CREEP_SIZE)))
 			.setMovementMode(hasEasyEnergyAccess ? MOVEMENT_MODE_SLOW : MOVEMENT_MODE_ROAD)
 			.setCarryContentLevel(0)
 			.setEnergyLimit(Math.min(room.energyCapacityAvailable, Math.max(room.energyCapacityAvailable * 0.9, room.energyAvailable)))
