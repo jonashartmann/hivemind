@@ -7,6 +7,9 @@ import {encodePosition, deserializePosition, serializeCoords} from 'utils/serial
 import {getCostMatrix} from 'utils/cost-matrix';
 import {getRoomIntel} from 'room-intel';
 import {handleMapArea} from 'utils/map';
+// The cycle via room-intel is safe: only used inside a method, not at module load.
+// eslint-disable-next-line import/no-cycle
+import {isReservedByStrongerPlayer} from 'utils/provocation';
 
 declare global {
 	interface Memory {
@@ -669,20 +672,21 @@ export default class NavMesh {
 
 	calculateCostMultiplier(roomName: string, allowDanger: boolean): number {
 		let costMultiplier = 1;
-		if (hivemind.segmentMemory.isReady()) {
-			const roomIntel = getRoomIntel(roomName);
-			if (roomIntel.isOwned()) {
-				if (!hivemind.relations.isAlly(roomIntel.getOwner())) {
-					costMultiplier *= 5;
-				}
+		const roomIntel = hivemind.segmentMemory.isReady() ? getRoomIntel(roomName) : null;
+		if (roomIntel?.isOwned()) {
+			if (!hivemind.relations.isAlly(roomIntel.getOwner())) {
+				costMultiplier *= 5;
 			}
-			else if (roomIntel.isClaimed() && roomIntel.getReservationStatus().username !== 'Invader') {
-				costMultiplier *= 1.5;
-			}
-			else if (_.size(roomIntel.getStructures(STRUCTURE_KEEPER_LAIR)) > 0) {
-				// Allow pathing through source keeper rooms since we can safely avoid them.
-				costMultiplier *= 1.2;
-			}
+		}
+		else if (hivemind.settings.get('avoidedRooms').includes(roomName) || isReservedByStrongerPlayer(roomName)) {
+			costMultiplier *= 5;
+		}
+		else if (roomIntel?.isClaimed() && roomIntel.getReservationStatus().username !== 'Invader') {
+			costMultiplier *= 1.5;
+		}
+		else if (_.size(roomIntel?.getStructures(STRUCTURE_KEEPER_LAIR)) > 0) {
+			// Allow pathing through source keeper rooms since we can safely avoid them.
+			costMultiplier *= 1.2;
 		}
 
 		if (Memory.rooms[roomName]?.enemies && !Memory.rooms[roomName]?.enemies?.safe && !allowDanger) {
