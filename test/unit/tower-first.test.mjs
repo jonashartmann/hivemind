@@ -23,6 +23,7 @@ Object.assign(globalThis, {
 	STRUCTURE_FACTORY: 'factory',
 	OBSTACLE_OBJECT_TYPES: ['tower'],
 	CONTROLLER_STRUCTURES: {tower: {2: 0, 3: 1}},
+	CONSTRUCTION_COST: {rampart: 1},
 	MAX_CONSTRUCTION_SITES: 100,
 	OK: 0,
 	Game: {constructionSites: {}},

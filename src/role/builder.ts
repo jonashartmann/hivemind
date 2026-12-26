@@ -392,6 +392,8 @@ export default class BuilderRole extends Role {
 		// @todo This caching messes up early game builders thinking there's nothing left to do.
 		const repairableStructureIds = cache.inHeap('repairStructures:' + creep.room.name, 5, () => {
 			const repairableStructures = _.filter(creep.room.structures, (structure: Structure<BuildableStructureConstant>) => {
+				// Only buildable structures can be repaired.
+				if (!(structure.structureType in CONSTRUCTION_COST)) return false;
 				if (structure.hits >= this.getStructureMaxHits(structure)) return false;
 				if (structure.needsDismantling()) return false;
 
