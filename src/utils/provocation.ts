@@ -59,6 +59,16 @@ function isReservedByStrongerPlayer(roomName: string): boolean {
 }
 
 /**
+ * Checks if a room was last seen owned by a stronger player.
+ */
+function isOwnedByStrongerPlayer(roomName: string): boolean {
+	// Room intel throws an error while segment memory is not ready.
+	if (!hivemind.segmentMemory.isReady()) return false;
+
+	return isStrongerPlayer(getRoomIntel(roomName).getOwner());
+}
+
+/**
  * Checks if a structure belongs to a user we must not provoke.
  *
  * Unowned structures count as belonging to the room's owner or reserver.
@@ -75,4 +85,5 @@ export {
 	mustNotProvoke,
 	isProtectedStructure,
 	isReservedByStrongerPlayer,
+	isOwnedByStrongerPlayer,
 };
