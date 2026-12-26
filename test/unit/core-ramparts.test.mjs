@@ -6,6 +6,7 @@ import ts from 'typescript';
 const constants = ['STRUCTURE_SPAWN', 'STRUCTURE_TOWER', 'STRUCTURE_STORAGE', 'STRUCTURE_RAMPART', 'STRUCTURE_WALL', 'STRUCTURE_ROAD', 'STRUCTURE_CONTAINER', 'ATTACK', 'RANGED_ATTACK', 'HEAL', 'CLAIM', 'RESOURCE_ENERGY', 'FIND_MY_CONSTRUCTION_SITES', 'WORK', 'CREEP_LIFE_TIME'];
 Object.assign(globalThis, Object.fromEntries(constants.map(name => [name, name])), {
 	Structure: class {},
+	CONSTRUCTION_COST: {STRUCTURE_SPAWN: 15_000, STRUCTURE_TOWER: 5000, STRUCTURE_STORAGE: 30_000, STRUCTURE_RAMPART: 1, STRUCTURE_WALL: 1},
 	CONTROLLER_DOWNGRADE: {3: 20_000, 4: 40_000},
 	Game: {time: 1000, myRooms: [], cpu: {bucket: 10_000}},
 	ATTACK_POWER: 30,
@@ -150,6 +151,16 @@ test('core ramparts are never dismantled and stay repair targets', () => {
 		assert.ok(core.every(rampart => targets.includes(rampart)));
 		assert.ok(!targets.includes(stray));
 	}
+});
+
+test('only buildable structures are repair targets', () => {
+	const {room} = makeRoom();
+	const damaged = structureType => ({id: structureType, structureType, pos: pos(30), hits: 1000, hitsMax: 3000, needsDismantling: () => false});
+	const spawn = damaged('STRUCTURE_SPAWN');
+	room.structures = [damaged('terminalNode'), spawn];
+	globalThis.Game.getObjectById = id => room.structures.find(s => s.id === id);
+
+	assert.deepEqual(new BuilderRole().getAvailableRepairTargets({room}), [spawn]);
 });
 
 test('weak core ramparts are repaired before the outer line above 10k', () => {
