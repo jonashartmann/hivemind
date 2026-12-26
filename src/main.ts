@@ -194,6 +194,7 @@ class BotKernel {
 			hivemind.runProcess('strategy.raid', RaidProcess, {
 				interval: 100,
 				priority: PROCESS_PRIORITY_LOW,
+				requireSegments: true,
 			});
 		}
 

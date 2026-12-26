@@ -2,7 +2,8 @@
 STRUCTURE_KEEPER_LAIR STRUCTURE_CONTROLLER FIND_SOURCES
 TERRAIN_MASK_WALL TERRAIN_MASK_SWAMP POWER_BANK_DECAY STRUCTURE_PORTAL
 STRUCTURE_POWER_BANK FIND_MY_CONSTRUCTION_SITES STRUCTURE_STORAGE
-STRUCTURE_TERMINAL FIND_RUINS STRUCTURE_INVADER_CORE EFFECT_COLLAPSE_TIMER */
+STRUCTURE_TERMINAL FIND_RUINS STRUCTURE_INVADER_CORE EFFECT_COLLAPSE_TIMER
+STRUCTURE_TOWER */
 
 import cache from 'utils/cache';
 import container from 'utils/container';
@@ -49,6 +50,7 @@ export interface RoomIntelMemory {
 	exits: Partial<Record<ExitKey, string>>;
 	rcl: number;
 	ticksToDowngrade: number;
+	safeModeEnds?: number;
 	hasController: boolean;
 	owner: string;
 	reservation: {
@@ -156,6 +158,7 @@ export default class RoomIntel {
 		this.gatherPortalIntel(structures[STRUCTURE_PORTAL]);
 		this.gatherInvaderIntel(structures);
 		this.gatherExitIntel(room.name);
+		if (room.controller) this.gatherStructureIntel(structures, STRUCTURE_TOWER);
 
 		if (isNew) {
 			this.gatherTerrainIntel();
@@ -190,6 +193,9 @@ export default class RoomIntel {
 		this.memory.owner = null;
 		this.memory.rcl = 0;
 		this.memory.ticksToDowngrade = 0;
+		delete this.memory.safeModeEnds;
+		// `lastScan` is the current tick.
+		if (room.controller?.safeMode) this.memory.safeModeEnds = this.memory.lastScan + Number(room.controller.safeMode);
 		this.memory.hasController = typeof room.controller !== 'undefined';
 		if (room.controller?.owner) {
 			this.memory.owner = room.controller.owner.username;
@@ -699,6 +705,29 @@ export default class RoomIntel {
 	 */
 	getRcl(): number {
 		return this.memory.rcl || 0;
+	}
+
+	/**
+	 * Returns the number of towers, or null if towers were never recorded.
+	 */
+	getTowerCount(): number | null {
+		const towers = this.memory.structures?.[STRUCTURE_TOWER];
+
+		return towers ? Object.keys(towers).length : null;
+	}
+
+	/**
+	 * Returns the tick at which the last seen safe mode ends, or 0.
+	 */
+	getSafeModeEnd(): number {
+		return this.memory.safeModeEnds || 0;
+	}
+
+	/**
+	 * Returns ticks until downgrade, assuming no upgrades since the last scan.
+	 */
+	getTicksToDowngrade(): number {
+		return Math.max(0, (this.memory.ticksToDowngrade || 0) - this.getAge());
 	}
 
 	/**
