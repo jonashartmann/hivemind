@@ -369,8 +369,9 @@ export default class BrawlerRole extends Role {
 		}
 
 		let allowDanger = true;
+		let isWaiting = false;
 		if (creep.memory.squadName) {
-			this.performSquadMove(creep);
+			isWaiting = this.performSquadMove(creep);
 
 			// Don't move expansion squads through enemy rooms.
 			if (creep.memory.squadName.startsWith('expand')) allowDanger = false;
@@ -415,7 +416,8 @@ export default class BrawlerRole extends Role {
 			}
 		}
 
-		if (creep.memory.order) {
+		// An order may be left over from the tick the squad lost its target.
+		if (creep.memory.order && !isWaiting) {
 			const target = Game.getObjectById(creep.memory.order.target);
 			this.moveToEngageTarget(creep, target);
 
@@ -452,6 +454,8 @@ export default class BrawlerRole extends Role {
 			creep.whenInRange(1, closestEnemy, () => null, {allowDanger: true});
 			return;
 		}
+
+		if (isWaiting) return;
 
 		creep.whenInRange(10, new RoomPosition(25, 25, creep.pos.roomName), () => {});
 	}
@@ -580,11 +584,14 @@ export default class BrawlerRole extends Role {
 	 *
 	 * @param {Creep} creep
 	 *   The creep to run logic for.
+	 *
+	 * @return {boolean}
+	 *   True if the creep is waiting or renewing in its spawn room.
 	 */
-	performSquadMove(creep: BrawlerCreep) {
+	performSquadMove(creep: BrawlerCreep): boolean {
 		// Check if there are orders and set a target accordingly.
 		const squad = this.squadManager.getSquad(creep.memory.squadName);
-		if (!squad) return; // @todo Go recycle.
+		if (!squad) return false; // @todo Go recycle.
 
 		// Movement is dictated by squad orders.
 		const orders = squad.getOrders();
@@ -595,11 +602,11 @@ export default class BrawlerRole extends Role {
 			delete creep.memory.target;
 		}
 
-		if (creep.memory.target) return;
+		if (creep.memory.target) return false;
 
 		// If no order has been given, wait by spawn and renew.
 		const spawnRoom = squad.getSpawn();
-		if (!spawnRoom || creep.pos.roomName !== spawnRoom) return;
+		if (!spawnRoom || creep.pos.roomName !== spawnRoom) return false;
 
 		// Refresh creep if it's getting low, so that it has high lifetime when a mission finally starts.
 		if (creep.ticksToLive < CREEP_LIFE_TIME * 0.66) {
@@ -611,12 +618,13 @@ export default class BrawlerRole extends Role {
 				creep.whenInRange(1, spawn, () => {
 					spawn.renewCreep(creep);
 				});
-				return;
+				return true;
 			}
 		}
 
 		// If there's nothing to do, move back to spawn room center.
 		creep.whenInRange(5, new RoomPosition(25, 25, creep.pos.roomName), () => {});
+		return true;
 	}
 
 	/**

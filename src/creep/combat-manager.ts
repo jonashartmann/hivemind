@@ -530,7 +530,7 @@ export default class CombatManager {
 				// owned / harvested by another player.
 				if ('structureType' in target) {
 					if (target.structureType === STRUCTURE_INVADER_CORE) priority = 4;
-					if (target.structureType === STRUCTURE_TOWER) priority = 3;
+					if (target.structureType === STRUCTURE_TOWER || target.structureType === STRUCTURE_SPAWN) priority = 3;
 					if (target.structureType === STRUCTURE_CONTAINER) priority = 2;
 					if (target.structureType === STRUCTURE_ROAD) priority = 1;
 					weight = 1 - (target.hits / target.hitsMax);
