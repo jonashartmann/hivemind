@@ -24,7 +24,7 @@ Object.assign(globalThis, Object.fromEntries(constants.map(name => [name, name])
 const stubs = {
 	hivemind: {default: {log: () => ({info() {}}), hasIntervalPassed: () => false, settings:{get: name => (name === 'maxWallHealth' ? {3: 100_000, 4: 300_000} : 0)}}},
 	'utils/cache': {default: {inHeap: (key, ttl, callback) => callback(), inObject: (object, key, ttl, callback) => callback()}},
-	'utils/container': {default: {get: () => ({isFunneling: () => false})}},
+	'utils/container': {default: {get: () => ({isFunnelingElsewhere: () => false})}},
 	'role/role': {default: class {}},
 	'role/transporter': {default: class {}},
 	'spawn-role/spawn-role': {default: class {

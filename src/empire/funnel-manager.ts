@@ -3,6 +3,7 @@ import container from 'utils/container';
 import TradeRoute from 'trade-route';
 import RoomStatus from 'room/room-status';
 import hivemind from 'hivemind';
+import {roomsHaveTerminalConnection} from 'utils/terminal-connection';
 
 interface TraderouteInfo {
 	source: string;
@@ -53,6 +54,13 @@ export default class FunnelManager {
 
 			return funneledRooms;
 		});
+	}
+
+	// Whether the room has a terminal that can send to some other, funneled room.
+	isFunnelingElsewhere(room: Room): boolean {
+		return Boolean(room.terminal)
+			&& !this.isFunnelingTo(room.name)
+			&& this.getRoomsToFunnel().some(roomName => roomsHaveTerminalConnection(room.name, roomName));
 	}
 
 	protected getAvailableRoomsToFunnel(): Room[] {

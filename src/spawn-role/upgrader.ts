@@ -138,8 +138,7 @@ export default class UpgraderSpawnRole extends SpawnRole {
 
 		const availableEnergy = room.getEffectiveAvailableEnergy() - this.getDesiredEnergyReserve(room);
 		const funnelManager = container.get('FunnelManager');
-		const isFunnelingElsewhere = room.terminal && funnelManager.isFunneling() && !funnelManager.isFunnelingTo(room.name);
-		if (isFunnelingElsewhere && availableEnergy < 100_000) return 0;
+		if (funnelManager.isFunnelingElsewhere(room) && availableEnergy < 100_000) return 0;
 
 		if (room.controller.level === 8 && !balancer.maySpendEnergyOnGpl()) return 0;
 
