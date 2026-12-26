@@ -8,6 +8,7 @@ import Process from 'process/process';
 import utilities from 'utilities';
 import {ENEMY_STRENGTH_NORMAL} from 'room-defense';
 import {getResourcesIn} from 'utils/store';
+import {roomsHaveTerminalConnection} from 'utils/terminal-connection';
 import container from 'utils/container';
 
 // Minimum value for a trade. Would be cool if this was a game constant.
@@ -637,6 +638,9 @@ export default class TradeProcess extends Process {
 			const score = credits - (0.3 * transactionCost);
 
 			if (!maxScore || score > maxScore) {
+				// Checked last, there can be thousands of orders.
+				if (!isIntershardResource(resourceType) && !roomsHaveTerminalConnection(roomName, order.roomName)) return;
+
 				maxScore = score;
 				bestOrder = order;
 			}
@@ -669,6 +673,9 @@ export default class TradeProcess extends Process {
 			const score = credits + (0.3 * transactionCost);
 
 			if (!minScore || score < minScore) {
+				// Checked last, there can be thousands of orders.
+				if (!isIntershardResource(resourceType) && !roomsHaveTerminalConnection(roomName, order.roomName)) return;
+
 				minScore = score;
 				bestOrder = order;
 			}
