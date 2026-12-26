@@ -39,14 +39,15 @@ const stubs = {
 	}},
 };
 
-function load(path) {
+function load(path, name = 'default') {
 	const source = readFileSync(new URL(`../../src/${path}.ts`, import.meta.url), 'utf8');
 	const {outputText} = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020}});
 	const module = {exports: {}};
 	new Function('require', 'module', 'exports', outputText)(name => stubs[name] ?? {}, module, module.exports);
-	return module.exports.default;
+	return name ? module.exports[name] : module.exports;
 }
 
+stubs['utils/upgrade-budget'] = load('utils/upgrade-budget', null);
 const RoomDefense = load('room-defense');
 const BuilderRole = load('role/builder');
 const RoomManager = load('room/room-manager');
@@ -93,6 +94,7 @@ function makeRoom({exposed = true, level = 4, coreHits, outerHits = 500_000, tow
 		isStripmine: () => false,
 		getEffectiveAvailableEnergy: () => 60_000,
 		getCreepsWithOrder: () => [],
+		getRemoteHarvestSourcePositions: () => [],
 	});
 	room.defense = Object.create(RoomDefense.prototype);
 	room.defense.room = room;
