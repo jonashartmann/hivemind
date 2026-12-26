@@ -724,10 +724,10 @@ export default class RoomIntel {
 	}
 
 	/**
-	 * Returns ticks until downgrade, assuming no upgrades since the last scan.
+	 * Returns ticks until downgrade as seen at the last scan.
 	 */
 	getTicksToDowngrade(): number {
-		return Math.max(0, (this.memory.ticksToDowngrade || 0) - this.getAge());
+		return this.memory.ticksToDowngrade || 0;
 	}
 
 	/**

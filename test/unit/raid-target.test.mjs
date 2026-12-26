@@ -22,12 +22,22 @@ Object.assign(globalThis, {
 		}
 	}},
 	CONTROLLER_DOWNGRADE:{1: 20_000, 2: 10_000, 3: 20_000, 4: 40_000, 5: 80_000},
+	STRUCTURE_SPAWN: 'spawn',
+	HEAL: 'heal',
+	HEAL_POWER: 12,
+	RANGED_HEAL_POWER: 4,
+	TOWER_POWER_ATTACK: 600,
+	RoomPosition: class {
+		constructor(x, y, roomName) {
+			Object.assign(this, {x, y, roomName});
+		}
+	},
 	Memory: {rooms: {}, strategy: {}},
 	Game: {
 		time: 100_000,
-		cpu: {bucket: 10_000},
+		cpu: {bucket: 10_000, limit: 20},
 		rooms: {},
-		myRooms: [{controller: {level: 6}}],
+		myRooms: [],
 		map: {
 			getRoomStatus: roomName => ({status: ['novice', 'respawn'].includes(roomName) ? roomName : 'normal'}),
 			describeExits: () => ({}),
@@ -52,7 +62,34 @@ const hivemind = {
 		get: key => segments.get(key),
 	},
 	hasIntervalPassed: () => true,
-	log: () => ({debug() {}, info() {}}),
+	log: () => ({debug() {}, info: (...args) => logged.push(args.join(' '))}),
+};
+const logged = [];
+
+function ownRoom(name, {body = ['heal', 'heal'], enemyStrength = 0, safeMode, spawns = 1, energy = 50_000} = {}) {
+	return {
+		name,
+		body,
+		controller: {level: 6, safeMode},
+		defense: {getEnemyStrength: () => enemyStrength},
+		structuresByType: {spawn: Array.from({length: spawns}, () => ({}))},
+		storage: {},
+		getEffectiveAvailableEnergy: () => energy,
+	};
+}
+
+Game.myRooms = [ownRoom('base')];
+
+let cpuAverage = 10;
+// Paths by `spawnRoom>target`: length and rooms in between. Missing means incomplete.
+let paths = {};
+const navMesh = {
+	findPath(start, end) {
+		const path = paths[start.roomName + '>' + end.roomName];
+		if (!path) return {incomplete: true};
+
+		return {incomplete: false, length: path.length, path: [start.roomName, ...path.via ?? [], end.roomName].map(roomName => ({roomName}))};
+	},
 };
 
 const distances = {far: 3, distant: 6};
@@ -65,7 +102,7 @@ const roomStatus = {
 // `boss` owns an RCL 8 room, we only have RCL 6. `stranger` has no known rooms.
 const ownedRooms = {player: ['home'], friend: ['home'], boss: ['boss-home']};
 const playerIntel = {get: userName => ({getAllOwnedRooms: () => ownedRooms[userName] ?? []})};
-const container = {get: key => (key === 'RoomStatus' ? roomStatus : playerIntel)};
+const container = {get: key => ({RoomStatus: roomStatus, NavMesh: navMesh}[key] ?? playerIntel)};
 
 function load(path, stubs) {
 	const source = readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -91,9 +128,16 @@ const roomIntel = load('../../src/room-intel.ts', {
 	'utils/packrat': {packCoordList: () => ''},
 });
 const provocation = load('../../src/utils/provocation.ts', {'room-intel': roomIntel});
-const {default: RaidProcess, scoreRaidTarget} = load('../../src/process/strategy/raid.ts', {
+const {default: RaidProcess, scoreRaidTarget, planRaid} = load('../../src/process/strategy/raid.ts', {
 	'room-intel': roomIntel,
 	'utils/provocation': provocation,
+	'room-defense': {ENEMY_STRENGTH_NORMAL: 2},
+	'utils/stats': {default: {getStat: () => cpuAverage}},
+	'spawn-role/squad': {default: class {
+		getBlinkyCreepBody(room) {
+			return room.body;
+		}
+	}},
 });
 
 function scan(roomName, {owner = 'player', level = 3, towers = 0, safeMode, ticksToDowngrade = 20_000} = {}) {
@@ -162,13 +206,85 @@ test('a later scan updates the tower list', () => {
 	}
 });
 
-test('raid targets are only written while raiding is allowed', () => {
+test('old intel of an active owner does not get the inactive bonus', () => {
+	const fresh = score('active');
+	Game.time += 10_000;
+	assert.equal(scoreRaidTarget('active'), fresh - 10);
+});
+
+test('raid targets and plan are only written while raiding is allowed', () => {
 	scan('target');
 	knownRooms.push('target');
+	paths = {'base>target': {length: 60}};
+	logged.length = 0;
 	new RaidProcess({}).run();
-	assert.equal(Memory.strategy.raidTargets, undefined);
+	assert.deepEqual(Memory.strategy, {});
+	assert.deepEqual(logged, []);
 
 	settings.allowRaiding = true;
+	Memory.squads = {};
 	new RaidProcess({}).run();
 	assert.deepEqual(Memory.strategy.raidTargets, [{roomName: 'target', score: 15}]);
+	assert.deepEqual(Memory.squads, {});
+});
+
+test('an unchanged plan is logged once', () => {
+	const plans = () => logged.filter(line => /^(Raid plan|No raid):/.test(line));
+	delete Memory.strategy.raidPlan;
+	logged.length = 0;
+	new RaidProcess({}).run();
+	new RaidProcess({}).run();
+	assert.deepEqual(plans(), ['Raid plan: target score: 15 spawn room: base units: 3 body: heal,heal path length: 60']);
+
+	paths = {};
+	new RaidProcess({}).run();
+	new RaidProcess({}).run();
+	assert.deepEqual(plans().slice(1), ['No raid: target: no complete path']);
+});
+
+function plan({rooms = [ownRoom('base')], targets = ['target'], via, towers = 0, expand, cpu = 10, bucket = 10_000} = {}) {
+	scan('target', {towers});
+	Game.myRooms = rooms;
+	Memory.strategy = {expand};
+	cpuAverage = cpu;
+	Game.cpu.bucket = bucket;
+	if (via) paths['base>target'] = {length: 60, via};
+	return planRaid(targets.map(roomName => ({roomName, score: 0})));
+}
+
+test('a weak neighbour is raided from the nearest suitable room', () => {
+	paths = {'base>target': {length: 90}, 'near>target': {length: 40}, 'poor>target': {length: 10}};
+	const result = plan({rooms: [ownRoom('base'), ownRoom('near'), ownRoom('poor', {energy: 100})]});
+	assert.deepEqual(result, {roomName: 'target', score: 0, spawnRoom: 'near', unitCount: 3, body: ['heal', 'heal'], pathLength: 40});
+});
+
+for (const [name, options, reason] of [
+	['own room under attack', {rooms: [ownRoom('base'), ownRoom('other', {enemyStrength: 2})]}, 'own room under attack'],
+	['own safe mode active', {rooms: [ownRoom('base', {safeMode: 100})]}, 'own safe mode active'],
+	['expansion running', {expand: {currentTarget: {roomName: 'new'}}}, 'expansion running'],
+	['CPU too high', {cpu: 17}, 'average CPU too high'],
+	['CPU unknown', {cpu: null}, 'average CPU unknown'],
+	['low bucket', {bucket: 7999}, 'bucket too low'],
+	['no spawn', {rooms: [ownRoom('base', {spawns: 0})]}, 'no room with a spawn, a storage and enough energy'],
+	['not enough energy', {rooms: [ownRoom('base', {energy: 39_999})]}, 'no room with a spawn, a storage and enough energy'],
+	['no complete path', {rooms: [ownRoom('cut-off')]}, 'target: no complete path'],
+	['path through another player\'s room', {via: ['boss-home']}, 'target: path through a blocked room'],
+	['more tower damage than healing', {towers: 1}, 'target: more tower damage than healing'],
+]) {
+	test('no raid plan: ' + name, () => {
+		paths = {'base>target': {length: 60}};
+		assert.deepEqual(plan(options), {reason});
+	});
+}
+
+test('enough healing makes up for a tower', () => {
+	paths = {'base>target': {length: 60}};
+	const rooms = [ownRoom('base', {body: Array.from({length: 30}, () => 'heal')})];
+	assert.equal(plan({rooms, towers: 1}).spawnRoom, 'base');
+});
+
+test('the next target is used if the best one is not possible', () => {
+	scan('second');
+	paths = {'base>second': {length: 60}};
+	assert.equal(plan({targets: ['target', 'second']}).roomName, 'second');
 });
