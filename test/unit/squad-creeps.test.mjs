@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import ts from 'typescript';
+
+class RoomPosition {
+	constructor(x, y, roomName) {
+		Object.assign(this, {x, y, roomName});
+	}
+
+	getRangeTo(target) {
+		const pos = target.pos ?? target;
+		return Math.max(Math.abs(this.x - pos.x), Math.abs(this.y - pos.y));
+	}
+}
+
+Object.assign(globalThis, {
+	RoomPosition,
+	ATTACK: 'attack',
+	RANGED_ATTACK: 'ranged_attack',
+	RANGED_ATTACK_POWER: 10,
+	HEAL: 'heal',
+	CREEP_LIFE_TIME: 1500,
+	FIND_STRUCTURES: 'structures',
+	STRUCTURE_SPAWN: 'spawn',
+	STRUCTURE_TOWER: 'tower',
+	STRUCTURE_CONTAINER: 'container',
+	STRUCTURE_ROAD: 'road',
+	STRUCTURE_INVADER_CORE: 'invaderCore',
+	Memory: {strategy: {}},
+	_: {
+		map: (list, iteratee) => list.map(item => iteratee(item)),
+		filter: (list, predicate) => list.filter(item => predicate(item)),
+		each: (object, iteratee) => Object.entries(object ?? {}).every(([key, value]) => iteratee(value, key) !== false),
+	},
+});
+
+const hivemind = {
+	settings: {get: () => []},
+	relations: {isAlly: userName => userName === 'me'},
+};
+
+function load(path, stubs) {
+	const source = readFileSync(new URL(path, import.meta.url), 'utf8');
+	const {outputText} = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020}});
+	const module = {exports: {}};
+	const allStubs = {
+		hivemind: {default: hivemind},
+		'utils/provocation': {mustNotProvoke: () => false, isProtectedStructure: () => false},
+		...stubs,
+	};
+	new Function('require', 'module', 'exports', outputText)(name => allStubs[name] ?? {default: class {}}, module, module.exports);
+	return module.exports;
+}
+
+let squadTarget;
+const squad = {
+	getOrders: () => (squadTarget ? [{target: squadTarget}] : []),
+	getSpawn: () => 'W1N1',
+	getTarget: () => null,
+};
+
+const {default: BrawlerRole} = load('../../src/role/brawler.ts', {
+	'utils/container': {default: {get: key => (key === 'SquadManager' ? {getSquad: () => squad} : {
+		getMostValuableTarget: () => null,
+		performKitingMovement() {},
+	})}},
+	'utils/serialization': {decodePosition: () => new RoomPosition(25, 25, 'W2N2')},
+});
+const {default: CombatManager} = load('../../src/creep/combat-manager.ts', {
+	utilities: {default: load('../../src/utilities.ts', {}).default},
+});
+
+const spawn = {structureType: 'spawn', pos: new RoomPosition(45, 25, 'W1N1')};
+
+/** Runs one tick of movement and returns every movement target. */
+function move({enemies = [], target} = {}) {
+	squadTarget = target;
+	const moves = [];
+	const creep = {
+		memory: {squadName: 'raid'},
+		ticksToLive: 500,
+		room: {name: 'W1N1', enemyCreeps: enemies.length > 0 ? {player: enemies} : {}},
+		pos: Object.assign(new RoomPosition(40, 25, 'W1N1'), {
+			findClosestByRange: list => (Array.isArray(list) ? list[0] : spawn),
+		}),
+		isPartOfTrain: () => false,
+		getActiveBodyparts: () => 1,
+		interRoomTravel(position) {
+			moves.push(position);
+			return true;
+		},
+		whenInRange: (range, position) => moves.push(position),
+	};
+	new BrawlerRole().performMilitaryMove(creep);
+	return moves;
+}
+
+test('a waiting squad creep keeps moving to a spawn far from the room centre', () => {
+	assert.deepEqual(move(), [spawn]);
+});
+
+test('a waiting squad creep still fights dangerous enemies', () => {
+	const enemy = {owner: {username: 'player'}, isDangerous: () => true};
+	assert.equal(move({enemies: [enemy]}).at(-1), enemy);
+});
+
+test('a squad creep with a target travels there', () => {
+	assert.deepEqual(move({target: 'W2N2'}), [new RoomPosition(25, 25, 'W2N2')]);
+});
+
+test('enemy spawns are shot before containers and roads', () => {
+	const structure = structureType => ({structureType, hits: 100, hitsMax: 100});
+	const targets = ['road', 'container', 'spawn'].map(type => structure(type));
+	assert.equal(new CombatManager().getMostValuableTarget({}, targets), targets[2]);
+});
