@@ -107,8 +107,7 @@ export default class BuilderRole extends Role {
 				&& (creep.room.defense.getEnemyStrength() < ENEMY_STRENGTH_NORMAL || creep.room.controller?.safeMode)
 			) {
 				creep.room.memory.noBuilderNeeded = Game.time;
-				const funnelManager = container.get('FunnelManager');
-				const isFunnelingElsewhere = creep.room.terminal && funnelManager.isFunneling() && !funnelManager.isFunnelingTo(creep.room.name) && creep.room.getEffectiveAvailableEnergy() < 100_000;
+				const isFunnelingElsewhere = container.get('FunnelManager').isFunnelingElsewhere(creep.room) && creep.room.getEffectiveAvailableEnergy() < 100_000;
 				const isStripmine = creep.room.controller.level >= 6 && creep.room.isStripmine();
 				if (creep.room.controller?.level < 8 && !isFunnelingElsewhere && !isStripmine && !creep.room.controller.upgradeBlocked) {
 					creep.memory.upgrading = true;
@@ -185,8 +184,7 @@ export default class BuilderRole extends Role {
 			? this.getOtherUpgradingParts(creep) >= getWantedUpgradeParts(creep.room)
 			: creep.room.storage && creep.room.getEffectiveAvailableEnergy() < 25_000;
 		const shouldNotUpgrade = creep.room.controller.level === 8 && !balancer.maySpendEnergyOnGpl();
-		const funnelManager = container.get('FunnelManager');
-		const isFunnelingElsewhere = creep.room.terminal && funnelManager.isFunneling() && !funnelManager.isFunnelingTo(creep.room.name) && creep.room.getEffectiveAvailableEnergy() < 100_000;
+		const isFunnelingElsewhere = container.get('FunnelManager').isFunnelingElsewhere(creep.room) && creep.room.getEffectiveAvailableEnergy() < 100_000;
 		const isStripmine = creep.room.controller.level >= 6 && creep.room.isStripmine();
 		if (
 			roomHasTooLittleEnergy

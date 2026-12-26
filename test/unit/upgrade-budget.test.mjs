@@ -23,7 +23,7 @@ let funnelTarget = null;
 const stubs = {
 	hivemind: {default: {log: () => ({info() {}}), settings: {get: () => 100_000}}},
 	'excess-energy-balancer': {default: {maySpendEnergyOnGpl: () => true}},
-	'utils/container': {default: {get: () => ({isFunneling: () => Boolean(funnelTarget), isFunnelingTo: name => name === funnelTarget})}},
+	'utils/container': {default: {get: () => ({isFunnelingElsewhere: room => Boolean(room.terminal && funnelTarget && room.name !== funnelTarget), isFunnelingTo: name => name === funnelTarget})}},
 	'room-defense': {ENEMY_STRENGTH_NONE: 0, ENEMY_STRENGTH_NORMAL: 2},
 	'role/role': {default: class {}},
 	'role/transporter': {default: class {}},
