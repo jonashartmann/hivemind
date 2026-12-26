@@ -20,18 +20,22 @@ Object.assign(globalThis, {
 	CONTROLLER_RESERVE_MAX: 5000,
 	StructureController: class {},
 	Memory: {rooms: {}},
+	STRUCTURE_KEEPER_LAIR: 'keeperLair',
 	_: {
 		filter: (object, predicate) => Object.values(object).filter(predicate),
 		sample: list => list[0],
-		size: list => list.length,
+		size: list => list?.length ?? 0,
 		sum: (list, iteratee) => list.reduce((total, item) => total + iteratee(item), 0),
 	},
 });
 
 let memoryReady = true;
+let avoidedRooms = [];
+const owners = {};
 const hivemind = {
 	relations: {isAlly: userName => userName === 'friend', isNpc: userName => userName === 'Invader'},
 	segmentMemory: {isReady: () => memoryReady},
+	settings: {get: () => avoidedRooms},
 };
 
 // `boss` owns an RCL 8 room, we only have RCL 6.
@@ -44,7 +48,10 @@ const getRoomIntel = roomName => {
 		getRcl: () => (roomName === 'W8N8' ? 8 : 6),
 		// No ticks left: the intel is older than the reservation.
 		getReservationStatus: () => (reservers[roomName] ? {username: reservers[roomName], ticksToEnd: 0} : null),
-		isOwned: () => false,
+		isOwned: () => roomName in owners,
+		getOwner: () => owners[roomName],
+		isClaimed: () => Boolean(reservers[roomName]),
+		getStructures: () => [],
 		isClaimable: () => true,
 		getControllerReservePositionCount: () => 1,
 		getControllerPosition: () => roomName,
@@ -233,3 +240,80 @@ for (const [roomName, claimed, failed] of [['strong', undefined, true], ['weak',
 		assert.equal(process.hasExpansionFailed(), failed);
 	});
 }
+
+const {default: NavMesh} = load('../../src/utils/nav-mesh.ts', {
+	...stubs,
+	'utils/serialization': {serializeCoords: () => 0, deserializePosition: (pos, roomName) => ({roomName})},
+});
+
+// Exit ids are top 1, right 21, bottom 41 and left 61.
+function navRoom(...ids) {
+	return {
+		exits: ids.map(id => ({id, center: id})),
+		paths: Object.fromEntries(ids.map(id => [id, Object.fromEntries([[0, 25], ...ids.map(other => [other, 50])])])),
+	};
+}
+
+// Finds the rooms on the way from W1N1 to W2N2.
+function findRooms(rooms, allowDanger) {
+	Memory.rooms = {};
+	Memory.nav = {rooms};
+	Game.map = {getRoomLinearDistance: () => 1};
+	const result = new NavMesh().findPath(new RoomPosition(25, 25, 'W1N1'), new RoomPosition(25, 25, 'W2N2'), {allowDanger});
+	assert.equal(result.incomplete, false);
+	return result.path.map(position => position.roomName);
+}
+
+const twoRoutes = {W1N1: navRoom(1, 61), W1N2: navRoom(41, 61), W2N1: navRoom(21, 1), W2N2: navRoom(41, 21)};
+const avoidances = {
+	'reserved by a stronger player': roomName => {
+		reservers[roomName] = 'boss';
+		return () => delete reservers[roomName];
+	},
+	'in avoidedRooms': roomName => {
+		avoidedRooms = [roomName];
+		return () => {
+			avoidedRooms = [];
+		};
+	},
+};
+
+for (const [name, avoid] of Object.entries(avoidances)) {
+	for (const [avoided, other] of [['W1N2', 'W2N1'], ['W2N1', 'W1N2']]) {
+		for (const allowDanger of [true, false]) {
+			test(`path goes around ${avoided} ${name}, allowDanger: ${allowDanger}`, () => {
+				const reset = avoid(avoided);
+				assert.deepEqual(findRooms(twoRoutes, allowDanger), ['W1N1', other, 'W2N2']);
+				reset();
+			});
+		}
+	}
+}
+
+test('path crosses a room reserved by a stronger player if there is no other way', () => {
+	reservers.W1N2 = 'boss';
+	assert.deepEqual(findRooms({W1N1: twoRoutes.W1N1, W1N2: twoRoutes.W1N2, W2N2: twoRoutes.W2N2}), ['W1N1', 'W1N2', 'W2N2']);
+	delete reservers.W1N2;
+});
+
+test('cost multiplier for reserved and avoided rooms', () => {
+	Memory.rooms = {};
+	const navMesh = new NavMesh();
+	for (const [roomName, expected] of [['strong', 5], ['weak', 1.5], ['invader', 1], ['free', 1]]) {
+		assert.equal(navMesh.calculateCostMultiplier(roomName, false), expected, roomName);
+	}
+
+	avoidedRooms = ['strong', 'free'];
+	owners.free = 'boss';
+	assert.equal(navMesh.calculateCostMultiplier('strong', false), 5);
+	assert.equal(navMesh.calculateCostMultiplier('free', false), 5);
+	avoidedRooms = [];
+	delete owners.free;
+});
+
+test('no error while segment memory is not ready', () => {
+	memoryReady = false;
+	Memory.rooms = {};
+	assert.equal(new NavMesh().calculateCostMultiplier('strong', false), 1);
+	memoryReady = true;
+});
