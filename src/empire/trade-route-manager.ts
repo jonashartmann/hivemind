@@ -2,6 +2,7 @@ import {ENEMY_STRENGTH_NONE} from 'room-defense';
 import ResourceLevelManager from 'room/resource-level-manager';
 import cache from 'utils/cache';
 import {getResourcesIn} from 'utils/store';
+import {roomsHaveTerminalConnection} from 'utils/terminal-connection';
 
 export interface TransportRouteOption {
 	priority: number;
@@ -61,6 +62,7 @@ export default class TradeRouteManager {
 				_.each(rooms, (roomState2: any, roomName2: string) => {
 					if (roomName === roomName2) return;
 					if (!roomState2.canTrade) return;
+					if (!roomsHaveTerminalConnection(roomName, roomName2)) return;
 
 					const room2 = Game.rooms[roomName2];
 					
@@ -123,6 +125,7 @@ export default class TradeRouteManager {
 				|| roomState.state[resourceType] === 'low' && (info.priority >= 0.8 && tier > 1)
 				|| roomState.state[resourceType] === 'low' && (info.priority >= 0.5 && tier > 4);
 			if (!shouldReceiveResources) continue;
+			if (!roomsHaveTerminalConnection(room.name, roomName2)) continue;
 
 			// Make sure source room has enough energy to send resources.
 			const amount = Math.min(roomState.totalResources[resourceType] || 0, 5000);
