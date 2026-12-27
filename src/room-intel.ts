@@ -602,6 +602,26 @@ export default class RoomIntel {
 	}
 
 	/**
+	 * Checks whether the last scan recorded what blocks the room's tiles.
+	 */
+	hasBlockerIntel(): boolean {
+		return Boolean(this.memory.blockers);
+	}
+
+	/**
+	 * Gets coordinates of all known obstacles in the room.
+	 */
+	getObstacleCoords(): Array<{x: number; y: number}> {
+		if (!this.memory.costPositions) return [];
+
+		return unpackCoordList(this.memory.costPositions[0]);
+	}
+
+	getLastScan(): number {
+		return this.memory.lastScan;
+	}
+
+	/**
 	 * Generates an obstacle list as an alternative to cost matrixes.
 	 *
 	 * @param {string} roomName

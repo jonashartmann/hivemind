@@ -60,6 +60,9 @@ function setup() {
 		'utils/account': {getUsername: () => 'me'},
 		'utils/cost-matrix': {getCostMatrix: () => ({get: (x, y) => (obstacles.has(key(x, y)) ? 255 : 0)})},
 		'room-defense': {ENEMY_STRENGTH_NORMAL: 2},
+		'empire/remote-path-manager': {default: class {
+			expirePath() {}
+		}},
 	};
 	const intelModule = {};
 	stubs['room-intel'] = intelModule;

@@ -1,6 +1,6 @@
 /* global MOVE WORK */
 
-import BodyBuilder, {MOVEMENT_MODE_ROAD} from 'creep/body-builder';
+import getDismantlerBody from 'creep/dismantler-body';
 import RemoteMiningOperation from 'operation/remote-mining';
 import SpawnRole from 'spawn-role/spawn-role';
 
@@ -122,11 +122,7 @@ export default class DismantlerSpawnRole extends SpawnRole {
 	 *   A list of body parts the new creep should consist of.
 	 */
 	getCreepBody(room: Room): BodyPartConstant[] {
-		return (new BodyBuilder())
-			.setWeights({[WORK]: 1})
-			.setMovementMode(MOVEMENT_MODE_ROAD)
-			.setEnergyLimit(Math.min(room.energyCapacityAvailable, Math.max(room.energyCapacityAvailable * 0.9, room.energyAvailable)))
-			.build();
+		return getDismantlerBody(Math.min(room.energyCapacityAvailable, Math.max(room.energyCapacityAvailable * 0.9, room.energyAvailable)));
 	}
 
 	/**
