@@ -73,7 +73,7 @@ export default class DismantlerRole extends Role {
 			if (pos.roomName === creep.pos.roomName) {
 				const structures = _.filter(
 					pos.lookFor(LOOK_STRUCTURES),
-					(s: AnyStructure) => !s.isWalkable() && !isProtectedStructure(s, creep.room),
+					(s: AnyStructure) => this.shouldDismantle(s, creep.room),
 				);
 
 				if (structures.length === 0) {
@@ -100,7 +100,7 @@ export default class DismantlerRole extends Role {
 
 		const structure = _.find(
 			target.lookFor(LOOK_STRUCTURES),
-			(s: AnyStructure) => !s.isWalkable() && !isProtectedStructure(s, creep.room),
+			(s: AnyStructure) => this.shouldDismantle(s, creep.room),
 		);
 
 		if (!creep.heapMemory.disabledNotifications.includes(structure.id)) {
@@ -110,6 +110,17 @@ export default class DismantlerRole extends Role {
 
 		creep.dismantle(structure);
 		return true;
+	}
+
+	/**
+	 * Checks if a structure on a remote path needs to be taken down.
+	 *
+	 * Public ramparts of others count, since paths treat them as blocking.
+	 */
+	shouldDismantle(structure: AnyStructure, room: Room): boolean {
+		const isBlocking = !structure.isWalkable() || (structure.structureType === STRUCTURE_RAMPART && !structure.my);
+
+		return isBlocking && !isProtectedStructure(structure, room);
 	}
 
 	/**

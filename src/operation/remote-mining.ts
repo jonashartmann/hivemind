@@ -552,7 +552,7 @@ export default class RemoteMiningOperation extends Operation {
 			let roomName;
 			let matrix;
 			// Check path from storage to source.
-			for (let i = path.length - 1; i > 0; i--) {
+			for (let i = path.length - 1; i >= 0; i--) {
 				const pos = path[i];
 				if (pos.roomName !== roomName) {
 					// Load cost matrix for the room the path is currently going through.
@@ -573,6 +573,8 @@ export default class RemoteMiningOperation extends Operation {
 			}
 
 			this.logBlockedTiles(sourceLocation, blockedTiles);
+			// There may be a way around it by now.
+			if (blockedTiles.length > 0) this.pathManager.expirePath(sourceLocation);
 
 			return blockedTiles;
 		});
