@@ -1,6 +1,7 @@
 /* global RoomPosition SOURCE_ENERGY_CAPACITY CARRY_CAPACITY
 SOURCE_ENERGY_NEUTRAL_CAPACITY ENERGY_REGEN_TIME CONTROLLER_RESERVE_MAX
-HARVEST_POWER LOOK_STRUCTURES STRUCTURE_CONTAINER */
+HARVEST_POWER LOOK_STRUCTURES LOOK_CONSTRUCTION_SITES STRUCTURE_CONTAINER
+STRUCTURE_INVADER_CORE */
 
 // @todo Only spawn claimers when the target room is reserved by an enemy, no need to start with harvesters.
 
@@ -24,8 +25,18 @@ declare global {
 	}
 }
 
+type BlockedTile = {
+	pos: RoomPosition;
+	type?: StructureConstant;
+	hits?: number;
+	reason?: string;
+	// Ticks since the room was scanned, if we can't see it.
+	age?: number;
+};
+
 const energyCache: Record<string, number> = {};
-const cannotDismantlePositions: Record<string, boolean> = {};
+// Last logged blocked tiles per source.
+const loggedBlocks: Record<string, string> = {};
 
 /**
  * This kind of operation handles all remote mining.
@@ -439,7 +450,7 @@ export default class RemoteMiningOperation extends Operation {
 	shouldSpawnHaulers(sourceLocation: string): boolean {
 		if (this.isUnderAttack()) return false;
 		if (!this.hasContainer(sourceLocation)) return false;
-		if (this.needsDismantler(sourceLocation)) return false;
+		if (this.isPathBlocked(sourceLocation)) return false;
 
 		return true;
 	}
@@ -502,19 +513,40 @@ export default class RemoteMiningOperation extends Operation {
 	}
 
 	/**
-	 * Gets the positions on the remote path that are obstructed.
+	 * Determines whether creeps can't get to the source / room.
+	 */
+	isPathBlocked(sourceLocation?: string): boolean {
+		if (sourceLocation) return this.getBlockedTiles(sourceLocation).length > 0;
+
+		return this.getSourcePositions().some(pos => this.isPathBlocked(encodePosition(pos)));
+	}
+
+	/**
+	 * Gets the positions on the remote path that a dismantler should clear.
 	 */
 	getDismantlePositions(sourceLocation: string): RoomPosition[] {
+		const tiles = this.getBlockedTiles(sourceLocation);
+
+		// Clearing only some of the tiles does not open the path.
+		if (tiles.some(tile => tile.reason)) return [];
+
+		return tiles.map(tile => tile.pos);
+	}
+
+	/**
+	 * Gets the obstructed tiles on the remote path.
+	 */
+	getBlockedTiles(sourceLocation: string): BlockedTile[] {
 		if (!hivemind.segmentMemory.isReady()) return [];
 
 		// No dismantlers for SK rooms, they get confused easily...
 		const roomIntel = getRoomIntel(this.roomName);
 		if (roomIntel.isSourceKeeperRoom()) return [];
 
-		const cached = cache.inHeap('blockedTiles:' + sourceLocation, 100, () => {
-			const blockedTiles = [];
+		return cache.inHeap('blockedTiles:' + sourceLocation, 100, () => {
+			const blockedTiles: BlockedTile[] = [];
 			const paths = this.getPaths();
-			if (!paths[sourceLocation] || !paths[sourceLocation].accessible) return '';
+			if (!paths[sourceLocation] || !paths[sourceLocation].accessible) return blockedTiles;
 
 			const path = paths[sourceLocation].path;
 			let roomName;
@@ -536,23 +568,63 @@ export default class RemoteMiningOperation extends Operation {
 
 				if (matrix.get(pos.x, pos.y) < 100) continue;
 
-				// Make sure this is a structure that can be dismantled, not an invader core.
-				if (Game.rooms[roomName]) {
-					for (const structure of Game.rooms[roomName].structuresByType[STRUCTURE_INVADER_CORE] || []) {
-						cannotDismantlePositions[encodePosition(structure.pos)] = true;
-					}
-				}
-
-				if (cannotDismantlePositions[encodePosition(pos)]) continue;
-
-				// Blocked tile found on path. Add to dismantle targets.
-				blockedTiles.push(pos);
+				const tile = this.inspectPathTile(pos);
+				if (tile) blockedTiles.push(tile);
 			}
 
-			return packPosList(blockedTiles);
-		});
+			this.logBlockedTiles(sourceLocation, blockedTiles);
 
-		return unpackPosList(cached);
+			return blockedTiles;
+		});
+	}
+
+	/**
+	 * Checks what is in the way on a path tile the cost matrix marks as blocked.
+	 *
+	 * Invader cores don't count, they are neither blocking nor dismantled.
+	 */
+	inspectPathTile(pos: RoomPosition): BlockedTile | null {
+		const room = Game.rooms[pos.roomName];
+		if (!room) {
+			const roomIntel = getRoomIntel(pos.roomName);
+			const blocker = roomIntel.getBlocker(pos.x, pos.y);
+			if (blocker?.type === STRUCTURE_INVADER_CORE) return null;
+
+			return {pos, ...(blocker ?? {reason: 'unknown'}), age: roomIntel.getAge()};
+		}
+
+		for (const site of pos.lookFor(LOOK_CONSTRUCTION_SITES)) {
+			// Only our own sites can be unwalkable.
+			if (site.isWalkable()) continue;
+
+			site.remove();
+			hivemind.log('strategy', this.roomName).info('Removing own construction site for', site.structureType, 'blocking a remote path at', encodePosition(pos));
+		}
+
+		const blocker = getRoomIntel(pos.roomName).describeBlockers(pos.lookFor(LOOK_STRUCTURES), room);
+		if (!blocker || blocker.type === STRUCTURE_INVADER_CORE) return null;
+
+		return {pos, ...blocker};
+	}
+
+	/**
+	 * Logs the blocked tiles of a source whenever they change.
+	 */
+	logBlockedTiles(sourceLocation: string, tiles: BlockedTile[]) {
+		// Hits and intel age change all the time, so they don't count as a change.
+		const result = tiles.map(tile => [encodePosition(tile.pos), tile.type, tile.reason].join(' ')).join(',');
+		if (result === (loggedBlocks[sourceLocation] ?? '')) return;
+
+		loggedBlocks[sourceLocation] = result;
+
+		const descriptions = tiles.map(tile => [
+			encodePosition(tile.pos),
+			tile.type ?? 'unknown structure',
+			`${tile.hits ?? '?'} hits`,
+			tile.reason ? `not clearable: ${tile.reason}` : 'clearable',
+			...(tile.age === undefined ? [] : [`intel age ${tile.age}`]),
+		].join(', '));
+		hivemind.log('strategy', this.roomName).info('Path to source', sourceLocation, tiles.length > 0 ? 'is blocked at ' + descriptions.join('; ') : 'is free again.');
 	}
 
 	needsBuilder(sourceLocation: string): boolean {

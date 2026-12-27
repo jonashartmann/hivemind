@@ -149,7 +149,7 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 		const operation = Game.operationsByType.mining['mine:' + position.roomName];
 
 		// Don't spawn if enemies are in the room.
-		if (!operation || operation.needsDismantler(targetPos)) return false;
+		if (!operation || operation.isPathBlocked(targetPos)) return false;
 
 		// Don't spawn if enemies are in the room or on the route.
 		if (operation.isUnderAttack()) return false;
@@ -273,7 +273,7 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 			if (!operation) return false;
 			if (operation.isUnderAttack()) return false;
 			const targetPos = encodePosition(position);
-			if (operation.needsDismantler(targetPos)) return false;
+			if (operation.isPathBlocked(targetPos)) return false;
 
 			const paths = operation.getPaths();
 			if (!paths[targetPos]?.travelTime) return false;

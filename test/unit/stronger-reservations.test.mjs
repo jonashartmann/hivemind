@@ -176,7 +176,7 @@ for (const [path, count] of [[['strong', 'weak'], 0], [['weak'], 1]]) {
 		Game.operationsByType = {mining: {'mine:weak': {
 			isUnderAttack: () => true,
 			hasInvaderCore: () => false,
-			needsDismantler: () => false,
+			isPathBlocked: () => false,
 			isProfitable: () => true,
 			getTotalEnemyData: () => ({}),
 			getPaths: () => [],
