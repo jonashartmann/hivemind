@@ -383,6 +383,12 @@ export default class BrawlerRole extends Role {
 				this.militaryRoomReached(creep);
 			}
 
+			// A retreating raid squad does not stop to fight until it is home.
+			if (creep.memory.squadName === 'raid' && Game.rooms[targetPosition.roomName]?.isMine() && !creep.room.isMine()) {
+				creep.interRoomTravel(targetPosition, allowDanger);
+				return;
+			}
+
 			let enemiesNearby = false;
 			// Avoided rooms are only passed through, we just shoot back on the way.
 			if (

@@ -6,6 +6,7 @@ declare global {
 		allowBuyingEnergy: boolean;
 		allowBuyingPixels: boolean;
 		allowRaiding: boolean;
+		raidDryRun: boolean;
 		allowSellingOps: boolean;
 		allowSellingPower: boolean;
 		automaticallyUpgradePowerCreeps: boolean;
