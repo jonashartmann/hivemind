@@ -61,3 +61,10 @@ test('a room reserved by a stronger player does not use a slot', () => {
 	assert.deepEqual(prioritizer.getRoomsToMine(20), {rooms: ['B', 'C', 'D', 'E'], maxRooms: 4});
 	strongReservation = null;
 });
+
+test('a room with harvest priority 0 does not use a slot', () => {
+	roomFilter = null;
+	priorities.A = 0;
+	assert.deepEqual(prioritizer.getRoomsToMine(20), {rooms: ['B', 'C', 'D', 'E'], maxRooms: 4});
+	priorities.A = 5;
+});
