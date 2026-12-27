@@ -30,7 +30,6 @@ declare global {
 	interface RoomManagerMemory {
 		runNextTick: boolean;
 		hasMisplacedSpawn: boolean;
-		isMovingMisplacedSpawn: boolean;
 		dismantle: Record<string, number>;
 	}
 }
@@ -80,7 +79,6 @@ export default class RoomManager {
 				dismantle: {},
 				runNextTick: false,
 				hasMisplacedSpawn: false,
-				isMovingMisplacedSpawn: false,
 			};
 		}
 
@@ -135,7 +133,7 @@ export default class RoomManager {
 			this.featureFlags.setNumeric('ranAtRcl', this.room.controller.level);
 		}
 
-		if (this.featureFlags.isSet('builtAllStructures') && !this.memory.isMovingMisplacedSpawn && !this.memory.hasMisplacedSpawn) {
+		if (this.featureFlags.isSet('builtAllStructures') && !this.memory.hasMisplacedSpawn) {
 			// Figure out if a road, container or rampart has decayed and needs rebuilding.
 			this.periodicallyCheckDecayingStructures();
 
@@ -475,7 +473,6 @@ export default class RoomManager {
 		const roomSpawns = this.structuresByType[STRUCTURE_SPAWN] || [];
 		const roomSpawnSites = this.constructionSitesByType[STRUCTURE_SPAWN] || [];
 
-		delete this.memory.isMovingMisplacedSpawn;
 		if (roomSpawns.length >= CONTROLLER_STRUCTURES[STRUCTURE_SPAWN][this.room.controller.level] && this.roomConstructionSites.length === 0) {
 			this.removeMisplacedSpawn(roomSpawns as StructureSpawn[]);
 		}
@@ -785,45 +782,20 @@ export default class RoomManager {
 		for (const spawn of roomSpawns) {
 			if (this.roomPlanner.isPlannedLocation(spawn.pos, 'spawn')) continue;
 
+			// Never give up the only working spawn, rebuilding it takes too long.
+			if (!roomSpawns.some(other => other !== spawn && other.my && other.isOperational())) continue;
+
 			this.memory.hasMisplacedSpawn = true;
 
-			// Only destroy spawn if there are enough resources and builders available.
 			const roomEnergy = this.room.storage ? this.room.storage.store.energy : 0;
-			const resourcesAvailable = (roomEnergy > CONSTRUCTION_COST[STRUCTURE_SPAWN] * 2 && _.size(this.room.creepsByRole.builder) > 1);
-			if (!resourcesAvailable && _.size(roomSpawns) === 1) return;
+			if (roomEnergy <= CONSTRUCTION_COST[STRUCTURE_SPAWN] * 2 || spawn.spawning) continue;
+			if (spawn.destroy() !== OK) continue;
 
-			// This spawn is misplaced, set a flag for spawning more builders to help.
-			if (roomEnergy > CONSTRUCTION_COST[STRUCTURE_SPAWN] * 2) {
-				this.memory.isMovingMisplacedSpawn = true;
-			}
-
-			// Don't check whether spawn can be moved right now if a creep is spawning.
-			if (spawn.spawning) continue;
-
-			let buildPower = 0;
-			for (const creep of _.values<Creep>(this.room.creepsByRole.builder)) {
-				if (creep.ticksToLive) {
-					buildPower += creep.getActiveBodyparts(WORK) * creep.ticksToLive / CREEP_LIFE_TIME;
-				}
-			}
-
-			if (buildPower > 15) {
-				spawn.destroy();
-				this.memory.runNextTick = true;
-				// Only kill of one spawn at a time, it should be rebuilt right away next tick!
-				return;
-			}
+			hivemind.log('rooms', this.room.name).info('Destroyed misplaced spawn', spawn.name, 'at', spawn.pos.x, spawn.pos.y, 'to rebuild it, storage energy', roomEnergy);
+			this.memory.runNextTick = true;
+			// Only kill of one spawn at a time, it should be rebuilt right away next tick!
+			return;
 		}
-	}
-
-	/**
-	 * Checks if the room has a spawn at the wrong location.
-	 *
-	 * @return {boolean}
-	 *   True if a spawn needs to be moved.
-	 */
-	isMovingMisplacedSpawn(): boolean {
-		return this.memory.isMovingMisplacedSpawn;
 	}
 
 	/**
