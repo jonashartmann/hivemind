@@ -128,7 +128,7 @@ export default class RemotePathManager {
 
 	getRemotePathCostMatrix(roomName: string, isTargetRoom: boolean, blockAll: boolean): CostMatrix | false {
 		const roomIntel = getRoomIntel(roomName);
-		const key = ['remotePathManagerCostMatrix', roomName, isTargetRoom, blockAll, roomIntel.getLastScan()].join(':');
+		const key = ['remotePathManagerCostMatrix', roomName, isTargetRoom, blockAll, roomIntel.getLastScan(), roomIntel.getLastMarkEnd()].join(':');
 
 		return cache.inHeap(key, 1000, () => {
 			// Don't path through rooms owned by other players.

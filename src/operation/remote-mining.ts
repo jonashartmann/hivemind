@@ -21,6 +21,13 @@ declare global {
 		type: 'mining';
 		status: Record<string, {
 			containerId?: Id<StructureContainer>;
+			// Blocked tiles, their total hits, and dismantlers spawned since the
+			// hits last went down.
+			dismantling?: {
+				tiles: string[];
+				hits: number;
+				count: number;
+			};
 		}>;
 	}
 }
@@ -33,6 +40,11 @@ type BlockedTile = {
 	// Ticks since the room was scanned, if we can't see it.
 	age?: number;
 };
+
+// Dismantlers to spawn without progress before giving up on an obstacle.
+const MAX_DISMANTLERS_WITHOUT_PROGRESS = 2;
+// Ticks until a tile we gave up on is tried again.
+const NO_PROGRESS_MARK_TICKS = 20_000;
 
 const energyCache: Record<string, number> = {};
 // Last logged blocked tiles per source.
@@ -534,6 +546,59 @@ export default class RemoteMiningOperation extends Operation {
 	}
 
 	/**
+	 * Decides whether to send another dismantler, and gives up on obstacles that
+	 * don't lose hits.
+	 */
+	allowsDismantler(sourceLocation: string): boolean {
+		const positions = this.getDismantlePositions(sourceLocation);
+		const blockers = positions.map(pos => this.getCurrentBlocker(pos));
+		// The cached list can be behind: tiles cleared, or just given up on.
+		if (blockers.every(blocker => !blocker) || blockers.some(blocker => blocker?.reason)) return false;
+
+		if (!this.memory.status[sourceLocation]) this.memory.status[sourceLocation] = {};
+		const status = this.memory.status[sourceLocation];
+		const record = status.dismantling;
+		const tiles = positions.map(pos => encodePosition(pos));
+		const isNewPath = !record || tiles.some(tile => !record.tiles.includes(tile));
+		const remembered = isNewPath ? tiles : record.tiles;
+		const hits = _.sum(remembered, tile => this.getCurrentBlocker(decodePosition(tile))?.hits ?? 0);
+
+		if (isNewPath || hits <= record.hits * 0.9) {
+			status.dismantling = {tiles: remembered, hits, count: 0};
+			return true;
+		}
+
+		if (record.count < MAX_DISMANTLERS_WITHOUT_PROGRESS) return true;
+
+		// The cached list may not have a rebuilt tile yet, so go by the record.
+		const standing = remembered.map(tile => decodePosition(tile)).filter(pos => this.getCurrentBlocker(pos));
+		for (const pos of standing) {
+			getRoomIntel(pos.roomName).markNoProgress(pos.x, pos.y, Number(Game.time) + NO_PROGRESS_MARK_TICKS);
+		}
+
+		delete status.dismantling;
+		hivemind.log('strategy', this.roomName).info(
+			'Giving up on clearing the path to source', sourceLocation,
+			'at', standing.map(pos => encodePosition(pos)).join(', '),
+			'after', record.count, 'dismantlers. Hits before:', record.hits, 'now:', hits,
+		);
+
+		return false;
+	}
+
+	countDismantler(sourceLocation: string) {
+		const record = this.memory.status[sourceLocation]?.dismantling;
+		if (record) record.count++;
+	}
+
+	getCurrentBlocker(pos: RoomPosition) {
+		const roomIntel = getRoomIntel(pos.roomName);
+		roomIntel.updateBlocker(pos);
+
+		return roomIntel.getBlocker(pos.x, pos.y);
+	}
+
+	/**
 	 * Gets the obstructed tiles on the remote path.
 	 */
 	getBlockedTiles(sourceLocation: string): BlockedTile[] {
@@ -573,6 +638,7 @@ export default class RemoteMiningOperation extends Operation {
 			}
 
 			this.logBlockedTiles(sourceLocation, blockedTiles);
+			if (blockedTiles.length === 0) delete this.memory.status[sourceLocation]?.dismantling;
 			// There may be a way around it by now.
 			if (blockedTiles.length > 0) this.pathManager.expirePath(sourceLocation);
 
@@ -587,10 +653,12 @@ export default class RemoteMiningOperation extends Operation {
 	 */
 	inspectPathTile(pos: RoomPosition): BlockedTile | null {
 		const room = Game.rooms[pos.roomName];
+		const roomIntel = getRoomIntel(pos.roomName);
 		if (!room) {
-			const roomIntel = getRoomIntel(pos.roomName);
 			const blocker = roomIntel.getBlocker(pos.x, pos.y);
 			if (blocker?.type === STRUCTURE_INVADER_CORE) return null;
+			// Cleared since the last scan, the cost matrix is just behind.
+			if (!blocker && roomIntel.hasBlockerIntel() && !roomIntel.getObstacleCoords().some(({x, y}) => x === pos.x && y === pos.y)) return null;
 
 			return {pos, ...(blocker ?? {reason: 'unknown'}), age: roomIntel.getAge()};
 		}
@@ -603,8 +671,11 @@ export default class RemoteMiningOperation extends Operation {
 			hivemind.log('strategy', this.roomName).info('Removing own construction site for', site.structureType, 'blocking a remote path at', encodePosition(pos));
 		}
 
-		const blocker = getRoomIntel(pos.roomName).describeBlockers(pos.lookFor(LOOK_STRUCTURES), room);
+		const blocker = roomIntel.describeBlockers(pos.lookFor(LOOK_STRUCTURES), room);
+		// The dismantler may not get to report its last hit.
+		if (!blocker) roomIntel.updateBlocker(pos);
 		if (!blocker || blocker.type === STRUCTURE_INVADER_CORE) return null;
+		if (!blocker.reason && roomIntel.hasNoProgressMark(pos.x, pos.y)) blocker.reason = 'no progress';
 
 		return {pos, ...blocker};
 	}
