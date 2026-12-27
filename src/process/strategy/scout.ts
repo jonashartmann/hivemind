@@ -192,7 +192,7 @@ export default class ScoutProcess extends Process {
 		if (Game.map.getRoomStatus(roomName).status === 'closed') return 0;
 
 		const roomIntel = getRoomIntel(roomName);
-		let pathLength = 500;
+		let pathLength = Number.POSITIVE_INFINITY;
 		const sourcePositions = roomIntel.getSourcePositions();
 		if (sourcePositions.length === 0) return 0;
 
@@ -200,13 +200,14 @@ export default class ScoutProcess extends Process {
 			const path = this.pathManager.getPathFor(new RoomPosition(pos.x, pos.y, roomName));
 			if (!path) continue;
 
-			pathLength = Math.min(path.length, pathLength);
+			pathLength = Math.min(path.length, pathLength, 500);
 		}
 
 		// @todo Add score if this is a safe room (that will be reserved
 		// anyways and can't be attacked).
 
 		if (pathLength <= 0) return 0;
+		// Stays infinite, and the score 0, if no source can be reached.
 		return SOURCE_ENERGY_CAPACITY / pathLength;
 	}
 
