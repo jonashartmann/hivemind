@@ -93,8 +93,8 @@ export default class BrawlerSpawnRole extends SpawnRole {
 			// Only do costly defense if we have enough energy.
 			if (operation.isUnderAttack() && room.getEffectiveAvailableEnergy() < 5_000) return;
 
-			// Don't defend operations where we still need a dismantler.
-			if (operation.isUnderAttack() && operation.needsDismantler()) continue;
+			// Don't defend operations whose path is still blocked.
+			if (operation.isUnderAttack() && operation.isPathBlocked()) continue;
 
 			// Only spawn defenders for actively used sources.
 			if (!this.isActivelyUsedSource(room, pos)) continue;

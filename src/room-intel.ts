@@ -3,7 +3,7 @@ STRUCTURE_KEEPER_LAIR STRUCTURE_CONTROLLER FIND_SOURCES
 TERRAIN_MASK_WALL TERRAIN_MASK_SWAMP POWER_BANK_DECAY STRUCTURE_PORTAL
 STRUCTURE_POWER_BANK FIND_MY_CONSTRUCTION_SITES STRUCTURE_STORAGE
 STRUCTURE_TERMINAL FIND_RUINS STRUCTURE_INVADER_CORE EFFECT_COLLAPSE_TIMER
-STRUCTURE_TOWER */
+STRUCTURE_TOWER STRUCTURE_RAMPART OBSTACLE_OBJECT_TYPES CONSTRUCTION_COST */
 
 import cache from 'utils/cache';
 import container from 'utils/container';
@@ -14,6 +14,9 @@ import RoomStatus from 'room/room-status';
 import {deserializeCoords, serializeCoords, serializePosition} from 'utils/serialization';
 import {getUsername} from 'utils/account';
 import {handleMapArea} from 'utils/map';
+// Cyclic, so only use it inside functions.
+// eslint-disable-next-line import/no-cycle
+import {isProtectedStructure} from 'utils/provocation';
 import {markBuildings} from 'utils/cost-matrix';
 import {packCoord, packCoordList, unpackCoordList, unpackCoordListAsPosList} from 'utils/packrat';
 
@@ -38,6 +41,13 @@ declare global {
 		}
 	}
 }
+
+// What keeps creeps off a tile. Without a `reason` a dismantler can clear it.
+export type Blocker = {
+	type: StructureConstant;
+	hits: number;
+	reason?: 'protected' | 'cannot be dismantled';
+};
 
 type AdjacentRoomEntry = {
 	range: number;
@@ -102,6 +112,8 @@ export interface RoomIntelMemory {
 		collapses: number;
 	};
 	costPositions: [string, string, string];
+	// Keyed by serialized coordinates. Tuples keep segment memory small.
+	blockers?: Record<number, [Blocker['type'], number, Blocker['reason']?]>;
 	lastScout: number;
 }
 
@@ -177,6 +189,7 @@ export default class RoomIntel {
 		}
 
 		this.gatherPathfindingInfo(structures, constructionSites);
+		this.gatherBlockerIntel(room, structures);
 
 		// Update nav mesh for this room.
 		const mesh = new NavMesh();
@@ -560,6 +573,32 @@ export default class RoomIntel {
 			packCoordList(_.map(obstaclePositions.roads, deserializeCoords)),
 			packCoordList(_.map(obstaclePositions.endangered, deserializeCoords)),
 		];
+	}
+
+	/**
+	 * Remembers what blocks each obstacle tile in rooms that are not ours.
+	 */
+	gatherBlockerIntel(room: Room, structures: Record<string, AnyStructure[]>) {
+		delete this.memory.blockers;
+		if (room.isMine()) return;
+
+		this.memory.blockers = {};
+		const tiles = _.groupBy(Object.values(structures).flat(), s => serializeCoords(s.pos.x, s.pos.y));
+		_.each(tiles, (tileStructures, coords) => {
+			const blocker = this.describeBlockers(tileStructures, room);
+			if (blocker) this.memory.blockers[coords] = [blocker.type, blocker.hits, blocker.reason];
+		});
+	}
+
+	/**
+	 * Gets what blocks a tile, as of the last scan.
+	 */
+	getBlocker(x: number, y: number): Blocker | null {
+		const entry = this.memory.blockers?.[serializeCoords(x, y)];
+		if (!entry) return null;
+
+		const [type, hits, reason] = entry;
+		return {type, hits, reason};
 	}
 
 	/**
@@ -1130,6 +1169,48 @@ export default class RoomIntel {
 	 */
 	getLastScoutAttempt(): number {
 		return this.memory.lastScout || -100_000;
+	}
+
+	/**
+	 * Describes the structures blocking a single tile, or null if none do.
+	 *
+	 * Hits are added up. Type and reason are those of the structure that matters
+	 * most: an invader core, else whatever keeps us from clearing the tile.
+	 */
+	describeBlockers(structures: AnyStructure[], room: Room): Blocker | null {
+		let result: Blocker = null;
+		let resultRank = -1;
+		let hits = 0;
+		for (const structure of structures) {
+			const type = structure.structureType;
+			// Has to match what `markBuildings` treats as blocking.
+			if (
+				!(OBSTACLE_OBJECT_TYPES as string[]).includes(type)
+				&& type !== STRUCTURE_PORTAL
+				&& !(type === STRUCTURE_RAMPART && !structure.my)
+			) continue;
+
+			let reason: Blocker['reason'];
+			let rank = 0;
+			if (!CONSTRUCTION_COST[type] || structure.hits === undefined) {
+				reason = 'cannot be dismantled';
+				rank = type === STRUCTURE_INVADER_CORE ? 3 : 2;
+			}
+			else if (isProtectedStructure(structure, room)) {
+				reason = 'protected';
+				rank = 1;
+			}
+
+			hits += structure.hits ?? 0;
+			if (rank <= resultRank) continue;
+
+			resultRank = rank;
+			result = {type, hits: 0, reason};
+		}
+
+		if (result) result.hits = hits;
+
+		return result;
 	}
 }
 

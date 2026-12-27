@@ -215,7 +215,7 @@ for (const [strongPlayer, count] of [[true, 0], [false, 1]]) {
 		Game.operationsByType.mining['mine:W4N4'] = {
 			isUnderAttack: () => true,
 			hasInvaderCore: () => false,
-			needsDismantler: () => false,
+			isPathBlocked: () => false,
 			isProfitable: () => true,
 			getTotalEnemyData: () => ({}),
 			getRoomsOnPath: () => ['W3N3', 'W4N4'],

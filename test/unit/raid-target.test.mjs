@@ -154,6 +154,8 @@ function scan(roomName, {owner = 'player', level = 3, towers = 0, safeMode, tick
 		structuresByType: {tower: Array.from({length: towers}, (value, i) => ({id: 'tower' + i, pos: {x: i, y: 1}}))},
 		minerals: [],
 		find: () => [],
+		// Skips the blocker intel, raiding does not use it.
+		isMine: () => true,
 	};
 	roomIntel.getRoomIntel(roomName).gatherIntel();
 }
