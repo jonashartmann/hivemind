@@ -1,5 +1,5 @@
 /* global CONTROLLER_DOWNGRADE HEAL HEAL_POWER RANGED_HEAL_POWER RoomPosition
-STRUCTURE_SPAWN TOWER_POWER_ATTACK */
+STRUCTURE_SPAWN STRUCTURE_TOWER TOWER_POWER_ATTACK TOWER_ENERGY_COST RESOURCE_ENERGY */
 
 import cache from 'utils/cache';
 import Process from 'process/process';
@@ -11,7 +11,8 @@ import container from 'utils/container';
 import SquadSpawnRole from 'spawn-role/squad';
 import stats from 'utils/stats';
 import {ENEMY_STRENGTH_NORMAL} from 'room-defense';
-import {isOwnedByStrongerPlayer, isReservedByStrongerPlayer} from 'utils/provocation';
+import {isOwnedByStrongerPlayer, isReservedByStrongerPlayer, mustNotProvoke} from 'utils/provocation';
+import {Squad} from 'manager.squad';
 
 const MAX_DISTANCE = 5;
 const MAX_INTEL_AGE = 20_000;
@@ -28,6 +29,10 @@ const MIN_BUCKET = 8000;
 // Above the energy reserve that upgrading keeps at RCL 4-6.
 const MIN_SPAWN_ROOM_ENERGY = 40_000;
 const MAX_PATH_LENGTH = 500;
+const RAID_SQUAD = 'raid';
+const MAX_GATHER_TIME = 1500;
+// Ticks before the same target is raided again.
+const RAID_COOLDOWN = 20_000;
 
 type RaidPlan = {
 	roomName: string;
@@ -38,10 +43,26 @@ type RaidPlan = {
 	pathLength: number;
 };
 
+type RaidMemory = {
+	target: string;
+	spawnRoom: string;
+	phase: 'gather' | 'raid' | 'retreat';
+	start: number;
+	size: number;
+	// Tick at which each creep dies of old age.
+	expires: Record<string, number>;
+	lost: number;
+	success?: boolean;
+	reason?: string;
+};
+
 declare global {
 	interface StrategyMemory {
 		raidTargets?: Array<{roomName: string; score: number}>;
 		raidPlan?: string;
+		raid?: RaidMemory;
+		// Tick until which a room is not raided again.
+		raidCooldowns?: Record<string, number>;
 	}
 }
 
@@ -54,10 +75,21 @@ export default class RaidProcess extends Process {
 	}
 
 	run() {
+		if (Memory.strategy.raid) {
+			this.manageRaid(Memory.strategy.raid);
+			return;
+		}
+
 		if (!settings.get('allowRaiding')) return;
+
+		const cooldowns = Object.fromEntries(Object.entries(Memory.strategy.raidCooldowns || {})
+			.filter(([, end]) => end > Game.time));
+		Memory.strategy.raidCooldowns = cooldowns;
 
 		const targets: Array<{roomName: string; score: number}> = [];
 		for (const roomName of this.roomStatus.getAllKnownRooms()) {
+			if (cooldowns[roomName]) continue;
+
 			const score = scoreRaidTarget(roomName);
 			if (score !== null) targets.push({roomName, score});
 		}
@@ -70,7 +102,107 @@ export default class RaidProcess extends Process {
 			hivemind.log('strategy').info('Raid candidate:', t.roomName, 'score:', t.score);
 		}
 
-		this.logPlan(planRaid(targets));
+		const plan = planRaid(targets);
+		this.logPlan(plan);
+
+		if ('reason' in plan || settings.get('raidDryRun') || Memory.squads?.[RAID_SQUAD]) return;
+		this.startRaid(plan);
+	}
+
+	/**
+	 * Creates the raid squad, which gathers in its spawn room.
+	 */
+	startRaid(plan: RaidPlan) {
+		const squad: Squad = container.get('SquadManager').getOrCreateSquad(RAID_SQUAD);
+		squad.setSpawn(plan.spawnRoom);
+		squad.setUnitCount('blinky', plan.unitCount);
+
+		Memory.strategy.raid = {
+			target: plan.roomName,
+			spawnRoom: plan.spawnRoom,
+			phase: 'gather',
+			start: Game.time,
+			size: plan.unitCount,
+			expires: {},
+			lost: 0,
+		};
+	}
+
+	/**
+	 * Moves a running raid along: gather, launch, retreat and end.
+	 */
+	manageRaid(raid: RaidMemory) {
+		const squad: Squad = container.get('SquadManager').getOrCreateSquad(RAID_SQUAD);
+		const creeps = Object.values(Game.creepsBySquad[RAID_SQUAD]?.blinky || {});
+
+		if (raid.phase === 'gather') {
+			this.manageGathering(raid, squad, creeps);
+			return;
+		}
+
+		countLosses(raid, creeps);
+		if (creeps.length === 0) {
+			this.endRaid(raid, squad);
+			return;
+		}
+
+		if (raid.phase === 'raid') {
+			noteSuccess(raid);
+			const reason = getRetreatReason(raid, creeps);
+			if (!reason) return;
+
+			raid.phase = 'retreat';
+			raid.reason = reason;
+		}
+
+		this.retreat(raid, squad, creeps);
+	}
+
+	/**
+	 * Launches the squad once it is complete, or gives up.
+	 */
+	manageGathering(raid: RaidMemory, squad: Squad, creeps: Creep[]) {
+		const reason = getGatherAbortReason(raid);
+		if (reason) {
+			raid.reason = reason;
+			this.endRaid(raid, squad);
+			return;
+		}
+
+		if (creeps.length < raid.size) return;
+		if (creeps.some(creep => creep.spawning || creep.pos.roomName !== raid.spawnRoom)) return;
+		if (getCpuBlocker()) return;
+
+		raid.phase = 'raid';
+		countLosses(raid, creeps);
+		squad.setTarget(new RoomPosition(25, 25, raid.target));
+		// No reinforcements, and free the spawn for other things.
+		squad.clearUnits();
+		squad.setSpawn(null);
+		Game.notify(`⚔ Raid on ${raid.target} launched from ${raid.spawnRoom} with ${creeps.length} units.`);
+	}
+
+	/**
+	 * Sends the squad home, and ends the raid once everyone is there.
+	 */
+	retreat(raid: RaidMemory, squad: Squad, creeps: Creep[]) {
+		if (creeps.every(creep => Game.myRooms.some(room => room.name === creep.pos.roomName))) {
+			this.endRaid(raid, squad);
+			return;
+		}
+
+		const distance = (room: Room) => Game.map.getRoomLinearDistance(creeps[0].pos.roomName, room.name);
+		const home = Game.myRooms.find(room => room.name === raid.spawnRoom)
+			|| [...Game.myRooms].sort((a, b) => distance(a) - distance(b))[0];
+		if (home) squad.setTarget(new RoomPosition(25, 25, home.name));
+	}
+
+	endRaid(raid: RaidMemory, squad: Squad) {
+		squad.disband();
+		Memory.strategy.raidCooldowns = {...Memory.strategy.raidCooldowns, [raid.target]: Number(Game.time) + RAID_COOLDOWN};
+		delete Memory.strategy.raid;
+		Game.notify(`⚔ Raid on ${raid.target} ended. Enemy spawns destroyed: ${raid.success ? 'yes' : 'no'}.`
+			+ ` Retreat reason: ${raid.reason || 'none'}. Creeps lost: ${raid.lost}.`);
 	}
 
 	/**
@@ -140,33 +272,19 @@ export function planRaid(targets: Array<{roomName: string; score: number}>): Rai
 	const spawnRole = new SquadSpawnRole();
 	const reasons: string[] = [];
 	for (const {roomName, score} of targets.slice(0, PLAN_TARGET_COUNT)) {
-		const towerDamage = getRoomIntel(roomName).getTowerCount() * TOWER_POWER_ATTACK;
 		let plan: RaidPlan = null;
 		let reason: string;
 
 		for (const room of spawnRooms) {
 			const body = spawnRole.getBlinkyCreepBody(room);
-			// A creep heals itself directly and is healed at range by the others.
-			const healParts = body.filter(part => part === HEAL).length;
-			const healing = (healParts * HEAL_POWER) + (healParts * (SQUAD_SIZE - 1) * RANGED_HEAL_POWER);
-			if (towerDamage > healing) {
-				reason = 'more tower damage than healing';
+			const route = checkRaidRoute(room.name, roomName, body);
+			if ('reason' in route) {
+				reason = route.reason;
 				continue;
 			}
 
-			const path = findRaidPath(room.name, roomName);
-			if (path.incomplete) {
-				reason = 'no complete path';
-				continue;
-			}
-
-			if (path.path.some(pos => pos.roomName !== room.name && pos.roomName !== roomName && isBlockedRoom(pos.roomName))) {
-				reason = 'path through a blocked room';
-				continue;
-			}
-
-			if (!plan || path.length < plan.pathLength) {
-				plan = {roomName, score, spawnRoom: room.name, unitCount: SQUAD_SIZE, body, pathLength: path.length};
+			if (!plan || route.pathLength < plan.pathLength) {
+				plan = {roomName, score, spawnRoom: room.name, unitCount: SQUAD_SIZE, body, pathLength: route.pathLength};
 			}
 		}
 
@@ -178,19 +296,128 @@ export function planRaid(targets: Array<{roomName: string; score: number}>): Rai
 }
 
 /**
+ * Checks if a squad with this body can survive the towers and reach the target.
+ */
+function checkRaidRoute(spawnRoom: string, roomName: string, body: BodyPartConstant[]): {pathLength: number} | {reason: string} {
+	// A creep heals itself directly and is healed at range by the others.
+	const healParts = body.filter(part => part === HEAL).length;
+	const healing = (healParts * HEAL_POWER) + (healParts * (SQUAD_SIZE - 1) * RANGED_HEAL_POWER);
+	if (getRoomIntel(roomName).getTowerCount() * TOWER_POWER_ATTACK > healing) return {reason: 'more tower damage than healing'};
+
+	const path = findRaidPath(spawnRoom, roomName);
+	if (path.incomplete) return {reason: 'no complete path'};
+
+	if (path.path.some(pos => pos.roomName !== spawnRoom && pos.roomName !== roomName && isBlockedRoom(pos.roomName))) {
+		return {reason: 'path through a blocked room'};
+	}
+
+	return {pathLength: path.length};
+}
+
+/**
  * Gets why we should not raid anyone at the moment, if there is a reason.
  */
 function getRaidBlocker(): string | null {
+	return getDefenseBlocker() || getExpansionBlocker() || getCpuBlocker();
+}
+
+function getDefenseBlocker(): string | null {
 	if (Game.myRooms.some(room => room.defense.getEnemyStrength() >= ENEMY_STRENGTH_NORMAL)) return 'own room under attack';
 	if (Game.myRooms.some(room => room.controller.safeMode)) return 'own safe mode active';
-	if (Memory.strategy.expand?.currentTarget) return 'expansion running';
 
+	return null;
+}
+
+function getExpansionBlocker(): string | null {
+	return Memory.strategy.expand?.currentTarget ? 'expansion running' : null;
+}
+
+function getCpuBlocker(): string | null {
 	const cpu = stats.getStat('cpu_total', 1000);
 	if (!cpu) return 'average CPU unknown';
 	if (cpu > MAX_CPU_RATIO * Game.cpu.limit) return 'average CPU too high';
 	if (Game.cpu.bucket < MIN_BUCKET) return 'bucket too low';
 
 	return null;
+}
+
+function isRaidingDisabled(): boolean {
+	return !settings.get('allowRaiding') || settings.get('raidDryRun');
+}
+
+function getGatherAbortReason(raid: RaidMemory): string | null {
+	if (isRaidingDisabled()) return 'settings changed';
+	const blocker = getDefenseBlocker() || getExpansionBlocker();
+	if (blocker) return blocker;
+	if (Game.time - raid.start >= MAX_GATHER_TIME) return 'gathering took too long';
+
+	const room = Game.myRooms.find(myRoom => myRoom.name === raid.spawnRoom);
+	if (!room) return 'spawn room lost';
+	if (scoreRaidTarget(raid.target) === null) return 'target no longer possible';
+
+	// No energy minimum here, spawning the squad may have used it up.
+	const route = checkRaidRoute(room.name, raid.target, new SquadSpawnRole().getBlinkyCreepBody(room));
+
+	return 'reason' in route ? route.reason : null;
+}
+
+/**
+ * Counts creeps that are gone before their time.
+ */
+function countLosses(raid: RaidMemory, creeps: Creep[]) {
+	const alive = Object.fromEntries(creeps.map(creep => [creep.name, Number(Game.time) + Number(creep.ticksToLive)]));
+	for (const [name, expires] of Object.entries(raid.expires)) {
+		if (!(name in alive) && expires > Game.time) raid.lost++;
+	}
+
+	raid.expires = alive;
+}
+
+function noteSuccess(raid: RaidMemory) {
+	const room = Game.rooms[raid.target];
+	const owner = room?.controller?.owner?.username;
+	if (!owner || room.controller.my || hivemind.relations.isAlly(owner)) return;
+
+	if ((room.structuresByType[STRUCTURE_SPAWN] || []).length === 0) raid.success = true;
+}
+
+function getRetreatReason(raid: RaidMemory, creeps: Creep[]): string | null {
+	if (isRaidingDisabled()) return 'settings changed';
+	const blocker = getDefenseBlocker();
+	if (blocker) return blocker;
+	if (raid.lost * 2 >= raid.size) return 'half of the squad lost';
+
+	const room = Game.rooms[raid.target];
+
+	return room ? getTargetRoomDanger(room, creeps) : null;
+}
+
+function getTargetRoomDanger(room: Room, creeps: Creep[]): string | null {
+	if (room.controller.safeMode) return 'safe mode in target room';
+
+	const owner = room.controller.owner?.username;
+	if (!owner) return 'target has no owner';
+	if (room.controller.my || hivemind.relations.isAlly(owner)) return 'target belongs to us or an ally';
+	if (mustNotProvoke(owner, room)) return 'target owner must not be provoked';
+
+	const healing = _.sum(creeps, creep => creep.getHealCapacity(1));
+	const towers = ((room.structuresByType[STRUCTURE_TOWER] || []) as StructureTower[])
+		.filter(tower => tower.store[RESOURCE_ENERGY] >= TOWER_ENERGY_COST);
+	if (towers.length * TOWER_POWER_ATTACK > healing) return 'more tower damage than healing';
+
+	const enemies: Creep[] = Object.entries(room.enemyCreeps)
+		.filter(([userName]) => !hivemind.relations.isAlly(userName))
+		.flatMap(([, hostiles]) => hostiles);
+	const armed = enemies.filter(creep => creep.getDamageCapacity(1) > 0);
+	const damageTaken = _.sum(armed, creep => creep.getDamageCapacity(1)) - healing;
+	if (damageTaken <= 0) return null;
+
+	// Our squad is ranged, so count what it does from range 3.
+	const damageDealt = _.sum(creeps, creep => creep.getDamageCapacity(3)) - _.sum(enemies, creep => creep.getHealCapacity(1));
+	const ticksToDie = _.sum(creeps, creep => creep.getEffectiveHealth()) / damageTaken;
+	const ticksToKill = damageDealt > 0 ? _.sum(armed, creep => creep.getEffectiveHealth()) / damageDealt : Number.POSITIVE_INFINITY;
+
+	return ticksToDie < ticksToKill ? 'losing the fight' : null;
 }
 
 function findRaidPath(fromRoom: string, toRoom: string) {

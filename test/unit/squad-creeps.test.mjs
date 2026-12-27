@@ -27,7 +27,10 @@ Object.assign(globalThis, {
 	STRUCTURE_CONTAINER: 'container',
 	STRUCTURE_ROAD: 'road',
 	STRUCTURE_INVADER_CORE: 'invaderCore',
+	SYSTEM_USERNAME: 'Screeps',
 	Memory: {strategy: {}},
+	// Squad targets decode to W2N2, which is our room.
+	Game: {rooms: {W2N2: {isMine: () => true}}},
 	_: {
 		map: (list, iteratee) => list.map(item => iteratee(item)),
 		filter: (list, predicate) => list.filter(item => predicate(item)),
@@ -74,13 +77,13 @@ const {default: CombatManager} = load('../../src/creep/combat-manager.ts', {
 const spawn = {structureType: 'spawn', pos: new RoomPosition(45, 25, 'W1N1')};
 
 /** Runs one tick of movement and returns every movement target. */
-function move({enemies = [], target} = {}) {
+function move({enemies = [], target, squadName = 'raid'} = {}) {
 	squadTarget = target;
 	const moves = [];
 	const creep = {
-		memory: {squadName: 'raid'},
+		memory: {squadName},
 		ticksToLive: 500,
-		room: {name: 'W1N1', enemyCreeps: enemies.length > 0 ? {player: enemies} : {}},
+		room: {name: 'W1N1', isMine: () => false,enemyCreeps: enemies.length > 0 ? {player: enemies} : {}},
 		pos: Object.assign(new RoomPosition(40, 25, 'W1N1'), {
 			findClosestByRange: list => (Array.isArray(list) ? list[0] : spawn),
 		}),
@@ -107,6 +110,17 @@ test('a waiting squad creep still fights dangerous enemies', () => {
 
 test('a squad creep with a target travels there', () => {
 	assert.deepEqual(move({target: 'W2N2'}), [new RoomPosition(25, 25, 'W2N2')]);
+});
+
+const dangerous = {owner: {username: 'player'}, isDangerous: () => true};
+
+test('a retreating raid creep keeps travelling past dangerous enemies', () => {
+	assert.deepEqual(move({enemies: [dangerous], target: 'W2N2'}), [new RoomPosition(25, 25, 'W2N2')]);
+});
+
+test('an expansion squad creep in the same situation still fights', () => {
+	// The stubbed kiting does not move, so no travel means it stayed to fight.
+	assert.deepEqual(move({enemies: [dangerous], target: 'W2N2', squadName: 'expand'}), []);
 });
 
 test('enemy spawns are shot before containers and roads', () => {

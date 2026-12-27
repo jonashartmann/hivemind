@@ -182,6 +182,8 @@ const settings: SettingsObject = {
 	// Raiding:
 	// Enable raiding weak player rooms.
 	allowRaiding: false,
+	// Only plan and log raids, never create a squad.
+	raidDryRun: true,
 
 	// Script hooks:
 	onGlobalReset: null,

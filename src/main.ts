@@ -190,10 +190,14 @@ class BotKernel {
 				interval: 100,
 				priority: PROCESS_PRIORITY_LOW,
 			});
+		}
 
+		// A running raid needs to be able to retreat quickly.
+		const isRaiding = Boolean(Memory.strategy?.raid);
+		if (shardHasEstablishedRooms || isRaiding) {
 			hivemind.runProcess('strategy.raid', RaidProcess, {
-				interval: 100,
-				priority: PROCESS_PRIORITY_LOW,
+				interval: isRaiding ? 5 : 100,
+				priority: isRaiding ? PROCESS_PRIORITY_HIGH : PROCESS_PRIORITY_LOW,
 				requireSegments: true,
 			});
 		}

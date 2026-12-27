@@ -27,6 +27,8 @@ Object.assign(globalThis, {
 	HEAL_POWER: 12,
 	RANGED_HEAL_POWER: 4,
 	TOWER_POWER_ATTACK: 600,
+	TOWER_ENERGY_COST: 10,
+	RESOURCE_ENERGY: 'energy',
 	RoomPosition: class {
 		constructor(x, y, roomName) {
 			Object.assign(this, {x, y, roomName});
@@ -47,10 +49,11 @@ Object.assign(globalThis, {
 		map: (list, iteratee) => list.map(item => iteratee(item)),
 		groupBy: () => ({}),
 		first: list => list?.[0],
+		sum: (list, iteratee) => list.reduce((total, item) => total + iteratee(item), 0),
 	},
 });
 
-const settings = {allowRaiding: false, avoidedRooms: ['avoided'], roomIntelCacheDuration: 0};
+const settings = {allowRaiding: false, raidDryRun: true,avoidedRooms: ['avoided'], roomIntelCacheDuration: 0};
 const segments = new Map();
 const hivemind = {
 	settings: {get: key => settings[key]},
@@ -102,7 +105,8 @@ const roomStatus = {
 // `boss` owns an RCL 8 room, we only have RCL 6. `stranger` has no known rooms.
 const ownedRooms = {player: ['home'], friend: ['home'], boss: ['boss-home']};
 const playerIntel = {get: userName => ({getAllOwnedRooms: () => ownedRooms[userName] ?? []})};
-const container = {get: key => ({RoomStatus: roomStatus, NavMesh: navMesh}[key] ?? playerIntel)};
+let squadManager;
+const container = {get: key => ({RoomStatus: roomStatus, NavMesh: navMesh, SquadManager: squadManager}[key] ?? playerIntel)};
 
 function load(path, stubs) {
 	const source = readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -128,6 +132,9 @@ const roomIntel = load('../../src/room-intel.ts', {
 	'utils/packrat': {packCoordList: () => ''},
 });
 const provocation = load('../../src/utils/provocation.ts', {'room-intel': roomIntel});
+const {default: Squad} = load('../../src/squad.ts', {'utils/serialization': {encodePosition: pos => pos.roomName}});
+const {default: SquadManager} = load('../../src/manager.squad.ts', {'utils/cache': {default: {inObject: (object, key, maxAge, generate) => generate()}}});
+squadManager = new SquadManager(Squad);
 const {default: RaidProcess, scoreRaidTarget, planRaid} = load('../../src/process/strategy/raid.ts', {
 	'room-intel': roomIntel,
 	'utils/provocation': provocation,
@@ -287,4 +294,217 @@ test('the next target is used if the best one is not possible', () => {
 	scan('second');
 	paths = {'base>second': {length: 60}};
 	assert.equal(plan({targets: ['target', 'second']}).roomName, 'second');
+});
+
+const notifications = [];
+Game.notify = message => notifications.push(message);
+Game.map.getRoomLinearDistance = (from, to) => (to === 'near' ? 1 : 5);
+
+function raidCreep(name, {roomName = 'base', spawning = false, ticksToLive = 1000, heal = 48, damage = 60, health = 2000} = {}) {
+	return {
+		name,
+		spawning,
+		ticksToLive,
+		pos: {roomName},
+		body: [],
+		getHealCapacity: () => heal,
+		getDamageCapacity: () => damage,
+		getEffectiveHealth: () => health,
+	};
+}
+
+function setCreeps(...creeps) {
+	Game.creepsBySquad = {raid: {blinky: Object.fromEntries(creeps.map(creep => [creep.name, creep]))}};
+}
+
+function squadCreeps(options) {
+	return ['a', 'b', 'c'].map(name => raidCreep(name, options));
+}
+
+const run = () => new RaidProcess({}).run();
+
+/** Resets the world and starts gathering a raid on `target`. */
+function gather() {
+	Object.assign(settings, {allowRaiding: true, raidDryRun: false});
+	Object.assign(Game, {time: Game.time + 1, myRooms: [ownRoom('base')]});
+	Game.cpu.bucket = 10_000;
+	cpuAverage = 10;
+	Memory.strategy = {};
+	Memory.squads = {};
+	paths = {'base>target': {length: 60}};
+	knownRooms.splice(0, knownRooms.length, 'target');
+	scan('target');
+	setCreeps();
+	notifications.length = 0;
+	run();
+	assert.equal(Memory.strategy.raid?.phase, 'gather');
+}
+
+/** Gathers and launches, then moves the squad into the target room. */
+function launch() {
+	gather();
+	setCreeps(...squadCreeps());
+	run();
+	assert.equal(Memory.strategy.raid.phase, 'raid');
+	setCreeps(...squadCreeps({roomName: 'target'}));
+	Object.assign(Game.rooms.target, {enemyCreeps: {}, isMine: () => false});
+	Game.rooms.target.structuresByType.spawn = [{}];
+}
+
+test('a dry run does not create a squad', () => {
+	gather();
+	Memory.strategy = {};
+	Memory.squads = {};
+	settings.raidDryRun = true;
+	logged.length = 0;
+	run();
+	assert.ok(logged.some(line => line.startsWith('Raid plan:')));
+	assert.deepEqual(Memory.squads, {});
+	assert.equal(Memory.strategy.raid, undefined);
+});
+
+test('a raid squad gathers without a target', () => {
+	gather();
+	assert.deepEqual(Memory.squads.raid, {composition: {blinky: 3}, spawnRoom: 'base'});
+	assert.equal(Memory.strategy.raid.target, 'target');
+});
+
+test('no launch while a unit is missing, spawning or away', () => {
+	gather();
+	for (const creeps of [
+		squadCreeps().slice(1),
+		[...squadCreeps().slice(1), raidCreep('a', {spawning: true})],
+		[...squadCreeps().slice(1), raidCreep('a', {roomName: 'other'})],
+	]) {
+		setCreeps(...creeps);
+		run();
+		assert.equal(Memory.strategy.raid.phase, 'gather');
+	}
+});
+
+test('a low bucket or low spawn room energy does not disband a gathering squad', () => {
+	gather();
+	setCreeps(...squadCreeps());
+	Game.cpu.bucket = 100;
+	Game.myRooms = [ownRoom('base', {energy: 100})];
+	run();
+	assert.equal(Memory.strategy.raid.phase, 'gather');
+	assert.equal(Memory.squads.raid.composition.blinky, 3);
+});
+
+test('launching sets the target and stops spawning', () => {
+	launch();
+	assert.deepEqual(Memory.squads.raid, {composition: {}, spawnRoom: null, targetPos: 'target'});
+	assert.equal(notifications.length, 1);
+});
+
+for (const [reason, change] of [
+	['settings changed', () => (settings.raidDryRun = true)],
+	['settings changed', () => (settings.allowRaiding = false)],
+	['target no longer possible', () => scan('target', {safeMode: 100})],
+	['no complete path', () => (paths = {})],
+	['more tower damage than healing', () => scan('target', {towers: 1})],
+	['own room under attack', () => Game.myRooms.push(ownRoom('other', {enemyStrength: 2}))],
+	['own safe mode active', () => Game.myRooms.push(ownRoom('other', {safeMode: 100}))],
+	['expansion running', () => (Memory.strategy.expand = {currentTarget: {roomName: 'new'}})],
+	['spawn room lost', () => (Game.myRooms = [])],
+	['gathering took too long', () => (Game.time += 1500)],
+]) {
+	test('gathering is abandoned: ' + reason, () => {
+		gather();
+		Game.time++;
+		change();
+		run();
+		assert.equal(Memory.strategy.raid, undefined);
+		assert.equal(Memory.squads.raid.spawnRoom, null);
+		assert.deepEqual(Memory.squads.raid.composition, {});
+		assert.equal(Memory.strategy.raidCooldowns.target, Game.time + 20_000);
+		assert.ok(notifications[0].includes('Retreat reason: ' + reason), notifications[0]);
+	});
+}
+
+const room = () => Game.rooms.target;
+
+for (const [reason, change] of [
+	['settings changed', () => (settings.allowRaiding = false)],
+	['settings changed', () => (settings.raidDryRun = true)],
+	['own room under attack', () => Game.myRooms.push(ownRoom('other', {enemyStrength: 2}))],
+	['own safe mode active', () => Game.myRooms.push(ownRoom('other', {safeMode: 100}))],
+	['half of the squad lost', () => setCreeps(raidCreep('a', {roomName: 'target'}))],
+	['safe mode in target room', () => (room().controller.safeMode = 100)],
+	['target has no owner', () => delete room().controller.owner],
+	['target belongs to us or an ally', () => (room().controller.my = true)],
+	['target belongs to us or an ally', () => (room().controller.owner.username = 'friend')],
+	['target owner must not be provoked', () => (room().controller.owner.username = 'boss')],
+	['more tower damage than healing', () => (room().structuresByType.tower = [{store: {energy: 10}}])],
+	['losing the fight', () => (room().enemyCreeps = {player: [raidCreep('enemy', {damage: 600, health: 5000})]})],
+]) {
+	test('the squad retreats: ' + reason, () => {
+		launch();
+		change();
+		run();
+		assert.equal(Memory.strategy.raid.phase, 'retreat');
+		assert.equal(Memory.strategy.raid.reason, reason);
+		assert.equal(Memory.squads.raid.targetPos, 'base');
+	});
+}
+
+test('the squad stays for empty towers, weak enemies and creeps dying of old age', () => {
+	launch();
+	room().structuresByType.tower = [{store: {energy: 9}}];
+	room().enemyCreeps = {player: [raidCreep('enemy', {damage: 200, health: 100})]};
+	setCreeps(raidCreep('a', {roomName: 'target', ticksToLive: 1}), ...squadCreeps({roomName: 'target'}).slice(1));
+	run();
+	Game.time++;
+	setCreeps(...squadCreeps({roomName: 'target'}).slice(1));
+	run();
+	assert.equal(Memory.strategy.raid.phase, 'raid');
+	assert.equal(Memory.strategy.raid.lost, 0);
+});
+
+test('a retreat goes to the nearest own room and ends once everyone is home', () => {
+	launch();
+	settings.allowRaiding = false;
+	Game.myRooms = [ownRoom('far'), ownRoom('near')];
+	run();
+	assert.equal(Memory.squads.raid.targetPos, 'near');
+
+	settings.allowRaiding = true;
+	run();
+	assert.equal(Memory.strategy.raid.phase, 'retreat');
+
+	setCreeps(...squadCreeps({roomName: 'near'}));
+	run();
+	assert.equal(Memory.strategy.raid, undefined);
+	assert.equal(Memory.squads.raid.targetPos, undefined);
+});
+
+test('destroyed spawns are reported once the squad has expired', () => {
+	launch();
+	room().structuresByType.spawn = [];
+	run();
+	Game.time += 1000;
+	setCreeps();
+	run();
+	assert.equal(Memory.strategy.raid, undefined);
+	assert.ok(notifications[1].includes('destroyed: yes') && notifications[1].includes('lost: 0'), notifications[1]);
+});
+
+test('only one raid runs, and a target on cooldown is skipped', () => {
+	gather();
+	const {start} = Memory.strategy.raid;
+	Game.time++;
+	run();
+	assert.equal(Memory.strategy.raid.start, start);
+
+	Memory.strategy = {raidCooldowns: {target: Game.time + 1, old: Game.time}};
+	Memory.squads = {};
+	run();
+	assert.equal(Memory.strategy.raid, undefined);
+	assert.deepEqual(Memory.strategy.raidCooldowns, {target: Game.time + 1});
+
+	Memory.strategy = {};
+	Memory.squads = {raid: {composition: {}}};
+	run();
+	assert.equal(Memory.strategy.raid, undefined);
 });
