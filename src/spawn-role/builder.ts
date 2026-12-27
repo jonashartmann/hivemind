@@ -122,11 +122,6 @@ export default class BuilderSpawnRole extends SpawnRole {
 			maxWorkParts *= 1.5;
 		}
 
-		// Add more builders if we're moving a spawn.
-		if (room.roomManager?.isMovingMisplacedSpawn()) {
-			maxWorkParts *= 2;
-		}
-
 		// Add more builders if we have a terminal, but ramparts are too low to
 		// reasonably protect the room.
 		if (room.terminal && this.getLowestRampartValue(room) < 3_000_000 && availableEnergy > 10_000) {

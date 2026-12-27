@@ -85,9 +85,6 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 			if (room.defense.getEnemyStrength() >= ENEMY_STRENGTH_NORMAL
 				&& (!isProtectedRoom(room.name) || this.countSafeModeLosses(room) >= MAX_SAFE_MODE_LOSSES)) return [];
 
-			// If we want to move a misplaced spawn, we need to stop spawning for a bit to focus on that.
-			if (room.roomManager?.isMovingMisplacedSpawn()) return [];
-
 			const options: RemoteMiningSpawnOption[] = [];
 
 			let haulerDemand = 0;

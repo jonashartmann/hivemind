@@ -114,7 +114,7 @@ export default class BuilderRole extends Role {
 					delete creep.memory.repairing;
 					this.performUpgrade(creep);
 				}
-				else if (!creep.room.roomManager?.isMovingMisplacedSpawn()) {
+				else {
 					// Prevent draining energy stores or CPU by recycling.
 					delete creep.memory.repairing;
 					this.performRecycle(creep);
@@ -170,8 +170,7 @@ export default class BuilderRole extends Role {
 
 	performUpgrade(creep: BuilderCreep) {
 		if (
-			creep.room.roomManager?.isMovingMisplacedSpawn()
-			|| (creep.room.defense.getEnemyStrength() >= ENEMY_STRENGTH_NORMAL && !creep.room.controller?.safeMode)
+			(creep.room.defense.getEnemyStrength() >= ENEMY_STRENGTH_NORMAL && !creep.room.controller?.safeMode)
 			|| creep.room.find(FIND_MY_CONSTRUCTION_SITES).length > 0
 		) {
 			delete creep.memory.upgrading;
