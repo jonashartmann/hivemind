@@ -3,6 +3,7 @@
 import RemoteMiningOperation from 'operation/remote-mining';
 import Role from 'role/role';
 import {encodePosition} from 'utils/serialization';
+import {getRoomIntel} from 'room-intel';
 import {isProtectedStructure} from 'utils/provocation';
 
 declare global {
@@ -71,6 +72,8 @@ export default class DismantlerRole extends Role {
 			if (creep.heapMemory.finishedPositions.includes(encodePosition(pos))) continue;
 
 			if (pos.roomName === creep.pos.roomName) {
+				// The next scan may be far off, and we might not live to see it.
+				getRoomIntel(pos.roomName).updateBlocker(pos);
 				const structures = _.filter(
 					pos.lookFor(LOOK_STRUCTURES),
 					(s: AnyStructure) => this.shouldDismantle(s, creep.room),

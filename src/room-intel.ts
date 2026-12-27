@@ -3,7 +3,8 @@ STRUCTURE_KEEPER_LAIR STRUCTURE_CONTROLLER FIND_SOURCES
 TERRAIN_MASK_WALL TERRAIN_MASK_SWAMP POWER_BANK_DECAY STRUCTURE_PORTAL
 STRUCTURE_POWER_BANK FIND_MY_CONSTRUCTION_SITES STRUCTURE_STORAGE
 STRUCTURE_TERMINAL FIND_RUINS STRUCTURE_INVADER_CORE EFFECT_COLLAPSE_TIMER
-STRUCTURE_TOWER STRUCTURE_RAMPART OBSTACLE_OBJECT_TYPES CONSTRUCTION_COST */
+STRUCTURE_TOWER STRUCTURE_RAMPART OBSTACLE_OBJECT_TYPES CONSTRUCTION_COST
+LOOK_STRUCTURES */
 
 import cache from 'utils/cache';
 import container from 'utils/container';
@@ -46,7 +47,7 @@ declare global {
 export type Blocker = {
 	type: StructureConstant;
 	hits: number;
-	reason?: 'protected' | 'cannot be dismantled';
+	reason?: 'protected' | 'cannot be dismantled' | 'no progress';
 };
 
 type AdjacentRoomEntry = {
@@ -114,6 +115,8 @@ export interface RoomIntelMemory {
 	costPositions: [string, string, string];
 	// Keyed by serialized coordinates. Tuples keep segment memory small.
 	blockers?: Record<number, [Blocker['type'], number, Blocker['reason']?]>;
+	// Tiles dismantlers gave up on, with the tick the mark ends. Survives scans.
+	noProgress?: Record<number, number>;
 	lastScout: number;
 }
 
@@ -579,6 +582,11 @@ export default class RoomIntel {
 	 * Remembers what blocks each obstacle tile in rooms that are not ours.
 	 */
 	gatherBlockerIntel(room: Room, structures: Record<string, AnyStructure[]>) {
+		for (const [coords, until] of Object.entries(this.memory.noProgress ?? {})) {
+			// eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+			if (until <= Game.time) delete this.memory.noProgress[Number(coords)];
+		}
+
 		delete this.memory.blockers;
 		if (room.isMine()) return;
 
@@ -591,14 +599,52 @@ export default class RoomIntel {
 	}
 
 	/**
-	 * Gets what blocks a tile, as of the last scan.
+	 * Updates what blocks a single tile between scans, if we can see it.
+	 */
+	updateBlocker(pos: RoomPosition) {
+		const room = Game.rooms[this.roomName];
+		if (!room || !this.memory.blockers) return;
+
+		const coords = serializeCoords(pos.x, pos.y);
+		const blocker = this.describeBlockers(pos.lookFor(LOOK_STRUCTURES), room);
+		// eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+		delete this.memory.blockers[coords];
+		if (blocker) this.memory.blockers[coords] = [blocker.type, blocker.hits, blocker.reason];
+
+		if (!this.memory.costPositions) return;
+
+		const others = this.getObstacleCoords().filter(({x, y}) => x !== pos.x || y !== pos.y);
+		this.memory.costPositions[0] = packCoordList(blocker ? [...others, {x: pos.x, y: pos.y}] : others);
+	}
+
+	/**
+	 * Marks a tile as not clearable until the given tick.
+	 */
+	markNoProgress(x: number, y: number, until: number) {
+		if (!this.memory.noProgress) this.memory.noProgress = {};
+		this.memory.noProgress[serializeCoords(x, y)] = until;
+	}
+
+	hasNoProgressMark(x: number, y: number): boolean {
+		return this.memory.noProgress?.[serializeCoords(x, y)] > Game.time;
+	}
+
+	/**
+	 * Gets when the newest mark ends. Changes whenever a mark is added.
+	 */
+	getLastMarkEnd(): number {
+		return Math.max(0, ...Object.values(this.memory.noProgress ?? {}));
+	}
+
+	/**
+	 * Gets what blocks a tile, as of the last scan or update.
 	 */
 	getBlocker(x: number, y: number): Blocker | null {
 		const entry = this.memory.blockers?.[serializeCoords(x, y)];
 		if (!entry) return null;
 
 		const [type, hits, reason] = entry;
-		return {type, hits, reason};
+		return {type, hits, reason: reason ?? (this.hasNoProgressMark(x, y) ? 'no progress' : undefined)};
 	}
 
 	/**

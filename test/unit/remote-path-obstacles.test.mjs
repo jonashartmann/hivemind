@@ -146,6 +146,10 @@ function setup({openings = [], obstacles = [], energy = 1500} = {}) {
 		'utils/serialization': {
 			serializeCoords: key,
 			encodePosition: pos => `${pos.roomName}@${pos.x}x${pos.y}`,
+			decodePosition(encoded) {
+				const [roomName, x, y] = encoded.split(/[@x]/);
+				return position(Number(x), Number(y), roomName);
+			},
 		},
 		'utils/packrat': {
 			packPosList: list => list,
@@ -325,6 +329,25 @@ test('a missing path is not searched again early', () => {
 	assert.equal(segments['remotePath:' + source].generated, 1000);
 });
 
+for (const [title, openings, expected] of [['around the obstacle', [farGap], farGap], ['nowhere without a way around', [], null]]) {
+	test(`after giving up the path search leads ${title}`, () => {
+		const {operation, crossing, setObstacles, segments} = setupOperation();
+		if (openings.length === 0) terrain.wall.add(`W1N2:${farGap},20`);
+		setObstacles([wall(1000)]);
+		assert.equal(crossing(), gate);
+
+		for (let i = 0; i < 2; i++) {
+			assert.equal(operation.allowsDismantler(source), true);
+			operation.countDismantler(source);
+		}
+
+		assert.equal(operation.allowsDismantler(source), false);
+		// Same tick, so only the mark tells the cached cost matrix apart.
+		segments['remotePath:' + source].generated = 0;
+		assert.equal(crossing(), expected);
+	});
+}
+
 test('the dismantler takes down a public rampart that is not ours', () => {
 	const Operation = class {
 		needsDismantler() {
@@ -340,6 +363,7 @@ test('the dismantler takes down a public rampart that is not ours', () => {
 		'role/role': {default: class {}},
 		'utils/serialization': {encodePosition: pos => `${pos.roomName}@${pos.x}x${pos.y}`},
 		'utils/provocation': {isProtectedStructure: () => false},
+		'room-intel': {getRoomIntel: () => ({updateBlocker() {}})},
 	});
 	const rampart = {
 		id: 'rampart',

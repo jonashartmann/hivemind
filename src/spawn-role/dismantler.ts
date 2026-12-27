@@ -101,6 +101,7 @@ export default class DismantlerSpawnRole extends SpawnRole {
 
 		const dismantlerCount = _.filter(Game.creepsByRole.dismantler || [], (creep: DismantlerCreep) => creep.memory.source === sourceLocation).length;
 		if (dismantlerCount > 0) return;
+		if (!operation.allowsDismantler(sourceLocation)) return;
 
 		options.push({
 			priority: 3,
@@ -152,6 +153,13 @@ export default class DismantlerSpawnRole extends SpawnRole {
 			operation: 'room:' + room.name,
 			singleRoom: option.targetRoom === room.name ? room.name : null,
 		};
+	}
+
+	/**
+	 * Counts the dismantlers sent to clear a remote path.
+	 */
+	onSpawn(room: Room, option: DismantlerSpawnOption) {
+		if (option.operation) Game.operationsByType.mining[option.operation]?.countDismantler(option.source);
 	}
 
 	/**
