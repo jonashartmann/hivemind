@@ -106,6 +106,9 @@ declare global {
 	interface CreepHeapMemory {
 		// Failed path search we're backing off from.
 		_pathFailure?: PathDelay & {target: string};
+		// Failed route searches between rooms, by target.
+		_meshFailures?: Record<string, PathDelay>;
+		_routeFailures?: Record<string, PathDelay>;
 		// Delay before a stuck creep may search again after an expensive repath.
 		_repathDelay?: PathDelay;
 		_lastSearch?: PathSearch;
@@ -129,6 +132,8 @@ declare global {
 	interface PowerCreepHeapMemory {
 		cachedPath?: CachedPath;
 		_pathFailure?: PathDelay & {target: string};
+		_meshFailures?: Record<string, PathDelay>;
+		_routeFailures?: Record<string, PathDelay>;
 		_repathDelay?: PathDelay;
 		_lastSearch?: PathSearch;
 		_decodedCachedPath?: RoomPosition[];
@@ -164,6 +169,24 @@ function nextDelay(previous?: PathDelay): PathDelay {
 	const count = previous && time - previous.time <= 200 ? previous.count + 1 : 1;
 
 	return {count, time, until: time + Math.min(100, 5 * (2 ** (count - 1)))};
+}
+
+function isBackingOff(failures: Record<string, PathDelay>, target: string): boolean {
+	return Game.time < failures?.[target]?.until;
+}
+
+/**
+ * Updates the failed route searches after searching for a target.
+ */
+function rememberRouteSearch(failures: Record<string, PathDelay> = {}, target: string, found: boolean): Record<string, PathDelay> {
+	for (const key in failures) {
+		if (Game.time - failures[key].time > 200) delete failures[key];
+	}
+
+	if (found) delete failures[target];
+	else failures[target] = nextDelay(failures[target]);
+
+	return failures;
 }
 
 /**
@@ -971,7 +994,11 @@ Creep.prototype.moveToRoom = function (this: Creep | PowerCreep, roomName, allow
 
 	// Check which room to go to next.
 	if (!this.heapMemory._mtrNextRoom || (this.pos.roomName === this.heapMemory._mtrNextRoom && this.isInRoom())) {
+		if (isBackingOff(this.heapMemory._routeFailures, roomName)) return false;
+
 		const path = this.calculateRoomPath(roomName, allowDanger);
+		// An empty path means we're already there, which is no failure.
+		this.heapMemory._routeFailures = rememberRouteSearch(this.heapMemory._routeFailures, roomName, Boolean(path));
 		if (_.size(path) < 1) {
 			// There is no valid path.
 			return false;
@@ -983,7 +1010,7 @@ Creep.prototype.moveToRoom = function (this: Creep | PowerCreep, roomName, allow
 	// Move to next room.
 	const target = new RoomPosition(25, 25, this.heapMemory._mtrNextRoom);
 	if (this.pos.getRangeTo(target) > 15) {
-		return this.moveToRange(target, 15);
+		return this.moveToRange(target, 15, {allowDanger});
 	}
 
 	return true;
@@ -1025,6 +1052,9 @@ Creep.prototype.interRoomTravel = function (this: Creep | PowerCreep, targetPos,
 			hivemind.log('creeps').debug(this.name, 'can\'t move from', this.pos.roomName, 'to', targetPos.roomName);
 			hivemind.log('creeps').debug(this.name, 'path:', JSON.stringify(this.heapMemory._nmp));
 
+			// No use trying without nav mesh if that just failed.
+			if (isBackingOff(this.heapMemory._routeFailures, targetPos.roomName)) return false;
+
 			// Try moving to target room without using nav mesh.
 			this.heapMemory.moveWithoutNavMesh = true;
 		}
@@ -1044,7 +1074,7 @@ Creep.prototype.moveUsingNavMesh = function (this: Creep | PowerCreep, targetPos
 	initNavMemory(this, targetPos, options);
 
 	if (!this.heapMemory._nmp.path) {
-		if (this.moveToRoom(targetPos.roomName)) return OK;
+		if (this.moveToRoom(targetPos.roomName, options.allowDanger)) return OK;
 
 		return ERR_NO_PATH;
 	}
@@ -1126,8 +1156,14 @@ function initNavMemory(creep: Creep | PowerCreep, targetPos: RoomPosition, optio
 	delete creep.heapMemory.moveWithoutNavMesh;
 	creep.heapMemory._nmpt = pos;
 	creep.heapMemory._nmpi = 0;
+	if (isBackingOff(creep.heapMemory._meshFailures, pos)) {
+		creep.heapMemory._nmp = {incomplete: true, path: null};
+		return;
+	}
+
 	const mesh = new NavMesh();
 	const path = mesh.findPath(creep.pos, targetPos, options);
+	creep.heapMemory._meshFailures = rememberRouteSearch(creep.heapMemory._meshFailures, pos, !path.incomplete);
 	creep.heapMemory._nmp = {
 		incomplete: path.incomplete,
 		path: path.path ? _.map(path.path, encodePosition) : null,

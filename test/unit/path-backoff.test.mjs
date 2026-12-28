@@ -50,6 +50,7 @@ Object.assign(globalThis, {
 			for (const value of Object.values(object ?? {})) callback(value);
 		},
 		filter: (list, predicate) => Object.values(list ?? {}).filter(item => predicate(item)),
+		map: (list, callback) => list.map(item => callback(item)),
 		size: object => Object.keys(object ?? {}).length,
 	},
 });
@@ -69,12 +70,12 @@ const decode = encoded => {
 };
 
 // Everything from x = 40 on and every other room is unreachable, unless opened up.
-const world = {open: false, partial: false, ops: 100, searches: []};
+const world = {open: false, partial: false, ops: 100, searches: [], meshPath: null, meshSearches: 0};
 const isReachable = pos => world.open || (pos.roomName === 'W1N1' && pos.x < 40);
 
 function getPath(start, {pos}, allowDanger, options) {
 	const maxOps = options.maxOps ?? 10_000;
-	world.searches.push({target: encode(pos), maxOps});
+	world.searches.push({target: encode(pos), maxOps, allowDanger: options.allowDanger});
 
 	const incomplete = !isReachable(pos);
 	const end = incomplete ? (world.partial ? {x: 30, y: pos.y} : start) : pos;
@@ -101,7 +102,8 @@ const stubs = {
 	}},
 	'utils/nav-mesh': {default: class {
 		findPath() {
-			return {incomplete: true};
+			world.meshSearches++;
+			return world.meshPath ? {incomplete: false, path: world.meshPath} : {incomplete: true};
 		}
 	}},
 	'settings-manager': {default: {get: key => key === 'disableRoomVisuals'}},
@@ -118,7 +120,7 @@ const stubs = {
 load('../../src/prototype/creep.movement.ts', stubs);
 
 function setup(changes = {}) {
-	Object.assign(world, {open: false, partial: false, ops: 100, searches: []}, changes);
+	Object.assign(world, {open: false, partial: false, ops: 100, searches: [], meshPath: null, meshSearches: 0}, changes);
 	globalThis.Game = {time: 1000, rooms: {}};
 
 	const creep = Object.assign(new Creep(), {
@@ -217,6 +219,77 @@ test('an expensive repath delays the next one', () => {
 	// First path, repath, then another one 5 ticks later.
 	assert.equal(world.searches.length, 3);
 });
+
+// A creep travelling between rooms. There is no route to W5N5.
+function setupTravel() {
+	const context = setup({open: true});
+	const {creep, tick} = context;
+	// A long way to go to the next room.
+	creep.pos = new RoomPosition(-150, 10, 'W1N1');
+	context.roomSearches = 0;
+	creep.room.calculateRoomPath = roomName => {
+		context.roomSearches++;
+		return roomName === 'W5N5' ? null : ['W2N1'];
+	};
+
+	context.travel = (roomName, allowDanger) => tick(() => creep.interRoomTravel(new RoomPosition(25, 25, roomName), allowDanger));
+
+	return context;
+}
+
+for (const stop of [false, true]) {
+	test(`an unreachable room is rarely searched${stop ? ', also after stopping' : ''}`, () => {
+		const context = setupTravel();
+		const results = Array.from({length: 100}, () => {
+			if (stop) context.creep.stopNavMeshMove();
+			return context.travel('W5N5').result;
+		});
+		assert.ok(world.meshSearches <= 6);
+		assert.ok(context.roomSearches <= 6);
+		assert.ok(results.slice(0, 3).includes(false));
+	});
+}
+
+test('without a mesh path the creep moves by rooms on every tick', () => {
+	const {travel} = setupTravel();
+	for (let i = 0; i < 100; i++) assert.deepEqual(travel('W2N1'), {result: true, moved: true});
+	assert.ok(world.meshSearches <= 6);
+});
+
+test('a mesh path found after the back-off is used', () => {
+	const {creep, travel} = setupTravel();
+	travel('W2N1');
+	world.meshPath = [new RoomPosition(30, 10, 'W1N1')];
+	for (let i = 0; i < 4; i++) travel('W2N1');
+	assert.equal(world.meshSearches, 1);
+	travel('W2N1');
+	assert.equal(world.meshSearches, 2);
+	assert.equal(world.searches.at(-1).target, 'W1N1@30x10');
+	assert.deepEqual(creep.heapMemory._meshFailures, {});
+});
+
+test('another room is served at once, the failed one stays blocked', () => {
+	const context = setupTravel();
+	context.travel('W5N5');
+	assert.equal(context.travel('W5N5').result, false);
+	assert.deepEqual(context.travel('W2N1'), {result: true, moved: true});
+	assert.equal(world.meshSearches, 2);
+	assert.equal(context.roomSearches, 2);
+	context.travel('W5N5');
+	assert.equal(world.meshSearches, 2);
+	assert.equal(context.roomSearches, 2);
+});
+
+for (const allowDanger of [false, true]) {
+	for (const moveWithoutNavMesh of [false, true]) {
+		test(`tile searches get allowDanger ${allowDanger}, ${moveWithoutNavMesh ? 'without' : 'with'} nav mesh`, () => {
+			const {creep, travel} = setupTravel();
+			creep.heapMemory.moveWithoutNavMesh = moveWithoutNavMesh;
+			travel('W2N1', allowDanger);
+			assert.equal(world.searches.at(-1).allowDanger, allowDanger);
+		});
+	}
+}
 
 test('a scout gives up on an unreachable room and picks another one', () => {
 	const {creep, tick} = setup();
