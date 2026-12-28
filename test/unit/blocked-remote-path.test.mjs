@@ -4,6 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 Object.assign(globalThis, {
+	RESOURCE_ENERGY: 'energy',
 	LOOK_STRUCTURES: 'structure',
 	LOOK_CONSTRUCTION_SITES: 'constructionSite',
 	STRUCTURE_PORTAL: 'portal',
@@ -20,6 +21,7 @@ Object.assign(globalThis, {
 		filter: (list, predicate) => Object.values(list ?? {}).filter(item => predicate(item)),
 		find: (list, predicate) => list.find(item => predicate(item)),
 		sum: (list, iteratee) => list.reduce((total, item) => total + iteratee(item), 0),
+		reduce: (list, iteratee, initial) => list.reduce((total, item) => iteratee(total, item), initial),
 		values: object => Object.values(object),
 	},
 });
@@ -137,7 +139,7 @@ function setup({cached = false} = {}) {
 	const spawnDismantler = () => {
 		const options = [];
 		spawnRole.addDismantlerForOperation({}, options, operation, source);
-		if (options.length > 0) spawnRole.onSpawn({}, options[0]);
+		if (options.length > 0) spawnRole.onSpawn({}, options[0], []);
 		return options.length > 0;
 	};
 

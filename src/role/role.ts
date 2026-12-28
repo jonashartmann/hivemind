@@ -11,6 +11,7 @@ declare global {
 
 	interface CreepHeapMemory {
 		suicideSpawn: Id<StructureSpawn>;
+		bodyCost?: number;
 	}
 
 	interface PowerCreepMemory {
@@ -89,6 +90,17 @@ export default class Role {
 		}
 
 		return false;
+	}
+
+	/**
+	 * Charges one tick's share of the body cost to the creep's operation, for
+	 * creeps that change operations during their life.
+	 */
+	chargeUpkeep(creep: Creep) {
+		if (!creep.operation) return;
+
+		creep.heapMemory.bodyCost ||= _.sum(creep.body, part => BODYPART_COST[part.type]);
+		creep.operation.addResourceCost(creep.heapMemory.bodyCost / CREEP_LIFE_TIME, RESOURCE_ENERGY);
 	}
 
 	performRecycle(creep: Creep) {
