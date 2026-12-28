@@ -1,0 +1,170 @@
+/**
+ * Counts ticks in which a creep makes no progress, to report stuck and idle creeps.
+ */
+
+import hivemind from 'hivemind';
+
+type Goal = {pos: RoomPosition; range: number};
+
+declare global {
+	interface Creep {
+		_movementGoal?: Goal;
+	}
+
+	interface PowerCreep {
+		_movementGoal?: Goal;
+	}
+
+	interface CreepHeapMemory {
+		progress?: {pos: RoomPosition; used: number; stuck: number; idle: number; goal?: Goal};
+	}
+}
+
+const STUCK_TICKS = 50;
+const IDLE_TICKS = 50;
+const FIRST_LOG = 150;
+const LOG_INTERVAL = 500;
+
+// Roles that stand still for long stretches by design.
+const UNTRACKED_ROLES = new Set([
+	'harvester',
+	'harvester.remote',
+	'harvester.deposit',
+	'harvester.power',
+	'claimer',
+	'brawler',
+	'guardian',
+	'skKiller',
+	'dismantler',
+]);
+
+function isInRange(pos: RoomPosition, goal: Goal): boolean {
+	return pos.getRangeTo(goal.pos) <= goal.range;
+}
+
+// Where the creep wants to move this tick, unless it is there already.
+function getGoal(creep: Creep): Goal | undefined {
+	let goal = creep._movementGoal;
+	if (!goal && creep._hasMoveIntent) {
+		const path = creep.getCachedPath();
+		if (path?.length) goal = {pos: path[path.length - 1], range: 0};
+	}
+
+	return goal && !isInRange(creep.pos, goal) ? goal : undefined;
+}
+
+function getOrder(creep: Creep) {
+	if (creep.memory.order) return creep.memory.order;
+
+	// Relay haulers keep their order in heap memory, even after the delivery.
+	/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- tsc needs them */
+	return (creep.memory as RelayHaulerCreepMemory).delivering
+		? (creep.heapMemory as RelayHaulerCreepHeapMemory).order
+		: undefined;
+	/* eslint-enable @typescript-eslint/no-unnecessary-type-assertion */
+}
+
+function formatPosition(pos: RoomPosition): string {
+	return `${String(pos.roomName)} ${String(pos.x)},${String(pos.y)}`;
+}
+
+function logStuck(creep: Creep, ticks: number, order: any, goal?: Goal) {
+	let job: string;
+	if (order) {
+		const target = Game.getObjectById<RoomObject & _HasId>(order.target);
+		job = `order ${String(order.type)} ${String(order.target ?? order.name ?? '')} ${target ? formatPosition(target.pos) : ''}`;
+	}
+	else {
+		job = goal ? `goal ${formatPosition(goal.pos)} range ${String(goal.range)}` : 'no goal';
+	}
+
+	const around = [
+		...creep.pos.findInRange(FIND_CREEPS, 1)
+			.filter(other => other.id !== creep.id)
+			.map(other => `${String(other.name)} (${String(other.memory?.role ?? other.owner.username)}) ${formatPosition(other.pos)}`),
+		...creep.pos.findInRange(FIND_STRUCTURES, 1)
+			.filter(structure => !structure.isWalkable())
+			.map(structure => `${String(structure.structureType)} ${formatPosition(structure.pos)}`),
+	];
+
+	hivemind.log('stuck', creep.pos.roomName).info(
+		creep.name, `(${creep.memory.role})`, formatPosition(creep.pos),
+		'stuck for', ticks, 'ticks, store', JSON.stringify(creep.store),
+		`, ${job}, around: ${String(around.join('; ') || 'nothing')}`,
+	);
+}
+
+/**
+ * Updates a creep's progress counters. Call once per tick after its role ran.
+ *
+ * @param {Creep} creep
+ *   The creep to check.
+ */
+export function trackProgress(creep: Creep) {
+	if (creep instanceof PowerCreep) return;
+
+	if (UNTRACKED_ROLES.has(creep.memory.role)) {
+		delete creep.heapMemory.progress;
+		return;
+	}
+
+	const used = creep.store.getUsedCapacity();
+	if (!creep.heapMemory.progress) creep.heapMemory.progress = {pos: creep.pos, used, stuck: 0, idle: 0};
+	const state = creep.heapMemory.progress;
+
+	const goal = getGoal(creep);
+	const order = getOrder(creep);
+	const moved = !creep.pos.isEqualTo(state.pos);
+	const previousStuck = state.stuck;
+
+	if (used !== state.used || (moved && state.goal && isInRange(creep.pos, state.goal))) {
+		state.stuck = 0;
+		state.idle = 0;
+	}
+	else if (moved) {
+		// A creep that was stuck for long only starts over once it gets somewhere.
+		if (state.stuck < STUCK_TICKS) state.stuck = 0;
+		state.idle = 0;
+	}
+	else if (order || goal) {
+		state.stuck++;
+		state.idle = 0;
+	}
+	else {
+		state.idle++;
+		if (state.idle >= IDLE_TICKS) state.stuck = 0;
+	}
+
+	state.pos = creep.pos;
+	state.used = used;
+	if (goal) state.goal = goal;
+
+	if (state.stuck > previousStuck && state.stuck >= FIRST_LOG && (state.stuck - FIRST_LOG) % LOG_INTERVAL === 0) {
+		logStuck(creep, state.stuck, order, goal);
+	}
+}
+
+/**
+ * Sums up stuck and idle creeps by the room they are in.
+ *
+ * @return {object}
+ *   Counts per room; rooms without any stuck or idle creep are left out.
+ */
+export function getStuckCreeps(): BotStats['stuckCreeps'] {
+	const rooms: BotStats['stuckCreeps'] = {};
+	for (const creep of Object.values(Game.creeps)) {
+		const state = creep.heapMemory.progress;
+		if (!state || (state.stuck < STUCK_TICKS && state.idle < IDLE_TICKS)) continue;
+
+		const roomName = creep.pos.roomName;
+		if (!rooms[roomName]) rooms[roomName] = {stuck: 0, stuckTicksMax: 0, idle: 0};
+		if (state.stuck >= STUCK_TICKS) {
+			rooms[roomName].stuck++;
+			rooms[roomName].stuckTicksMax = Math.max(rooms[roomName].stuckTicksMax, state.stuck);
+		}
+
+		if (state.idle >= IDLE_TICKS) rooms[roomName].idle++;
+	}
+
+	return rooms;
+}

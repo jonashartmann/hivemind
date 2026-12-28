@@ -4,6 +4,7 @@
  */
 
 import cache from 'utils/cache';
+import {getStuckCreeps} from 'utils/creep-progress';
 
 declare global {
 	interface Memory {
@@ -23,6 +24,8 @@ declare global {
 			rampartsSealed?: number; rampartHitsMin?: number;
 		}>;
 		processes: Record<string, number>;
+		// Creeps without progress for 50 ticks or more, by the room they are in.
+		stuckCreeps: Record<string, {stuck: number; stuckTicksMax: number; idle: number}>;
 		// Fights seen in the last FIGHT_MEMORY ticks, so a once-a-minute poll does not miss short raids.
 		// defense: our rooms with player attackers (strength >= 2); offense: rooms outside ours where our creeps damaged another player's creeps or structures last tick.
 		fights?: {
@@ -155,6 +158,7 @@ export default function exportStats() {
 		creeps,
 		rooms,
 		processes,
+		stuckCreeps: getStuckCreeps(),
 		fights: {
 			defense: remember(Memory.stats?.fights?.defense, defense),
 			offense: remember(Memory.stats?.fights?.offense, offense),
