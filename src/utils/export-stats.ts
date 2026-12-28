@@ -5,6 +5,7 @@
 
 import cache from 'utils/cache';
 import container from 'utils/container';
+import {getTopCreepCpu} from 'utils/creep-cpu';
 
 declare global {
 	interface Memory {
@@ -25,6 +26,8 @@ declare global {
 			rampartsSealed?: number; rampartHitsMin?: number;
 		}>;
 		processes: Record<string, number>;
+		// The creep that used the most CPU; cpu is its sum over the last 100 ticks.
+		topCreep?: {name: string; role: string; room: string; cpu: number};
 		// Fights seen in the last FIGHT_MEMORY ticks, so a once-a-minute poll does not miss short raids.
 		// defense: our rooms with player attackers (strength >= 2); offense: rooms outside ours where our creeps damaged another player's creeps or structures last tick.
 		fights?: {
@@ -150,6 +153,8 @@ export default function exportStats() {
 		if (data.parentId === 'root') processes[id] = Number((data.cpu ?? 0).toFixed(3));
 	}
 
+	const topCreep = getTopCreepCpu();
+
 	Memory.stats = {
 		time: Game.time,
 		cpu: {used: Game.cpu.getUsed(), limit: Game.cpu.limit, bucket: Game.cpu.bucket},
@@ -158,6 +163,7 @@ export default function exportStats() {
 		creeps,
 		rooms,
 		processes,
+		...(topCreep && {topCreep}),
 		fights: {
 			defense: remember(Memory.stats?.fights?.defense, defense),
 			offense: remember(Memory.stats?.fights?.offense, offense),
