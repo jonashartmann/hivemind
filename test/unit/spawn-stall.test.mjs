@@ -212,6 +212,28 @@ test('a waiting defender lets others go first only without enemies', () => {
 	}
 });
 
+test('the spawn wait is readable without starting one', () => {
+	const {room, manager, run} = setup({options: [harvester]});
+	const spawns = [{isOperational: () => true}];
+	room.myStructuresByType.spawn = spawns;
+
+	assert.equal(manager.getSpawnWaitTicks(room), 0);
+	assert.equal(manager.spawnWaits.size, 0);
+
+	run(40);
+	assert.equal(manager.getSpawnWaitTicks(room), Game.time);
+
+	// A leftover wait does not count without a working spawn.
+	spawns[0].isOperational = () => false;
+	assert.equal(manager.getSpawnWaitTicks(room), 0);
+	room.myStructuresByType.spawn = undefined;
+	assert.equal(manager.getSpawnWaitTicks(room), 0);
+	room.myStructuresByType.spawn = [{isOperational: () => true}];
+
+	assert.ok(run(100));
+	assert.equal(manager.getSpawnWaitTicks(room), 0);
+});
+
 test('bodies keep their size without maxEnergy', () => {
 	const {room} = setup({options: []});
 	room.energyAvailable = 350;
