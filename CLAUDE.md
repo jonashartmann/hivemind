@@ -47,4 +47,4 @@ Read this instead of searching for where things live.
   use bare imports load the source through `typescript` with stubs).
 - Scenario: `test/scenario/run.js` runs `dist/main.js` on a local engine (4.3.4) for 1,500 ticks and
   fails on errors, bucket < 1000, no creeps, RCL < 2 or missing stats. Baseline about RCL 2,
-  16 creeps, avgCpu 14.
+  16 creeps. avgCpu is report only: it depends on how busy the machine is.
