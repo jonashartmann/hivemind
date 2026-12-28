@@ -56,7 +56,7 @@ function choose({drops = [], containers = [], graves = [], full = false, role = 
 		room,
 		memory: {role},
 		pos: {getRangeTo: range => range},
-		store: {getCapacity: () => capacity, getFreeCapacity: () => capacity},
+		store: {getCapacity: () => capacity, getFreeCapacity: () => capacity, getUsedCapacity: () => 0},
 	};
 	const options = [DropSource, ContainerSource, GraveSource].flatMap(Provider => new Provider(room).getTasks({creep}));
 
