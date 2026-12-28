@@ -75,7 +75,8 @@ Object.defineProperty(Mineral.prototype, 'harvesters', {
  *   Maximum number of harvesters on this source.
  */
 const getHarvestSpotCount = function (this: Source | Mineral) {
-	return cache.inHeap('numFreeSquares:' + this.id, 5000, () => {
+	// Short cache: structures next to the source get built and removed.
+	return cache.inHeap('numFreeSquares:' + String(this.id), 50, () => {
 		const terrain = this.room.lookForAtArea(LOOK_TERRAIN, this.pos.y - 1, this.pos.x - 1, this.pos.y + 1, this.pos.x + 1, true);
 		const adjacentTerrain = [];
 		for (const tile of terrain) {
