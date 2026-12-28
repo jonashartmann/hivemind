@@ -2,6 +2,7 @@ import TaskProvider from 'dispatcher/task-provider';
 import { ENEMY_STRENGTH_NONE } from 'room-defense';
 import { getDangerMatrix } from 'utils/cost-matrix';
 import {needsSpawnEnergyReserve} from 'utils/spawn-energy-reserve';
+import {getEnergySourceWeight} from 'utils/energy-source-weight';
 
 interface DropSourceTask extends ResourceSourceTask {
 	type: 'drop';
@@ -51,7 +52,9 @@ export default class DropSource extends TaskProvider<DropSourceTask, ResourceSou
 			const isSpawnReserve = creep.memory.role === 'transporter' && this.isSpawnReservePile(creep, resource);
 			const option: DropSourceTask = {
 				priority: 4,
-				weight: resource.amount / (resource.resourceType === RESOURCE_ENERGY ? 100 : 30), // @todo Also factor in distance.
+				weight: resource.resourceType === RESOURCE_ENERGY
+					? getEnergySourceWeight(creep as Creep, resource, resource.amount)
+					: resource.amount / 30, // @todo Also factor in distance.
 				type: this.getType(),
 				target: resource.id,
 				resourceType: resource.resourceType,
