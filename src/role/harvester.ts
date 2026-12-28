@@ -192,7 +192,7 @@ export default class HarvesterRole extends Role {
 	 *   The creep to run logic for.
 	 *
 	 * @return {boolean}
-	 *   True if the harvester is in a bay.
+	 *   True if the harvester is in a bay that still needs energy.
 	 */
 	depositInBay(creep: HarvesterCreep): boolean {
 		if (!creep.memory.harvestPos) return false;
@@ -205,7 +205,7 @@ export default class HarvesterRole extends Role {
 		if (creep.store.getUsedCapacity() >= creep.store.getCapacity() * (bay.needsRefill() ? 0.6 : 1)) bay.refillFrom(creep);
 		if (bay.needsRefill()) this.pickupEnergy(creep);
 
-		return bay.energyCapacity > 0;
+		return bay.needsRefill();
 	}
 
 	/**

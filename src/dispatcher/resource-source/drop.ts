@@ -91,6 +91,18 @@ export default class DropSource extends TaskProvider<DropSourceTask, ResourceSou
 				option.priority -= this.room.getCreepsWithOrder('drop', resource.id).length * 2;
 			}
 
+			// An empty creep takes a usable pile next to it first. Not from the
+			// storage location, or transporters would pick up what they just dropped.
+			if (
+				resource.resourceType === RESOURCE_ENERGY
+				&& resource.amount >= 50
+				&& creep.store.getUsedCapacity() === 0
+				&& creep.pos.getRangeTo(resource.pos) <= 1
+				&& (isSpawnReserve || creep.memory.role !== 'transporter' || !this.isOnStorageLocation(creep, resource))
+			) {
+				option.priority = 5;
+			}
+
 			options.push(option);
 		}
 	}
