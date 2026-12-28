@@ -5,6 +5,7 @@
 const areas = {
 	'boosted-attack.js': /defen[cs]e|safe-?mode|brawler|guardian|combat|intel|provocation|safe-room|role\/builder|spawn-role\/builder|room-manager/,
 	'raid.js': /raid|squad|combat|brawler/,
+	'spawn-recovery.js': /spawn|energy|transporter|harvester|dispatcher|manager\.source|room\.resources|bay/,
 };
 
 // Changes that can affect any scenario.

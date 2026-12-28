@@ -36,6 +36,10 @@ test('an area adds its scenarios to the base', () => {
 	const raid = select('src/process/strategy/raid.ts');
 	for (const command of [...base, 'node raid.js']) assert.ok(raid.includes(command), command);
 	assert.ok(!raid.includes(attacks[0]));
+
+	const recovery = 'node spawn-recovery.js';
+	for (const file of ['src/spawn-manager.ts', 'src/role/transporter.ts', 'src/dispatcher/resource-source/drop.ts']) assert.ok(select(file).includes(recovery), file);
+	assert.ok(!select('src/prototype/creep.movement.ts').includes(recovery));
 });
 
 test('a changed scenario runs itself, docs and unit tests run none', () => {
