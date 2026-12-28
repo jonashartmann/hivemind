@@ -88,7 +88,7 @@ function logStuck(creep: Creep, ticks: number, order: any, goal?: Goal) {
 	];
 
 	hivemind.log('stuck', creep.pos.roomName).info(
-		creep.name, `(${creep.memory.role})`, formatPosition(creep.pos),
+		creep.name, `(${String(creep.memory.role)})`, formatPosition(creep.pos),
 		'stuck for', ticks, 'ticks, store', JSON.stringify(creep.store),
 		`, ${job}, around: ${String(around.join('; ') || 'nothing')}`,
 	);
