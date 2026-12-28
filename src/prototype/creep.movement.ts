@@ -160,9 +160,10 @@ const BACK_OFF_MAX_OPS = 500;
  * Counts up a delay of 5, 10, 20, 40, 80 and at most 100 ticks.
  */
 function nextDelay(previous?: PathDelay): PathDelay {
-	const count = previous && Game.time - previous.time <= 200 ? previous.count + 1 : 1;
+	const time: number = Game.time;
+	const count = previous && time - previous.time <= 200 ? previous.count + 1 : 1;
 
-	return {count, time: Game.time, until: Game.time + Math.min(100, 5 * (2 ** (count - 1)))};
+	return {count, time, until: time + Math.min(100, 5 * (2 ** (count - 1)))};
 }
 
 /**
