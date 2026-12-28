@@ -4,7 +4,9 @@ import cache from 'utils/cache';
 import hivemind from 'hivemind';
 import SpawnRole from 'spawn-role/spawn-role';
 import utilities from 'utilities';
+import {ENEMY_STRENGTH_NONE} from 'room-defense';
 import {handleMapArea} from 'utils/map';
+import {SpawnWait, updateSpawnWait} from 'utils/spawn-stall';
 
 declare global {
 	interface StructureSpawn {
@@ -26,6 +28,8 @@ declare global {
 		priority: number;
 		weight: number;
 		preferClosestSpawn?: RoomPosition;
+		// Replaces the role's own energy limit for the body.
+		maxEnergy?: number;
 	}
 }
 
@@ -59,7 +63,7 @@ const allDirections = [TOP, TOP_RIGHT, RIGHT, BOTTOM_RIGHT, BOTTOM, BOTTOM_LEFT,
 export default class SpawnManager {
 	roles: Record<string, SpawnRole>;
 	roomsWithIdleSpawns: Record<string, number>;
-	spawnWaits: Map<string, {since: number; lastLog: number}>;
+	spawnWaits: Map<string, SpawnWait & {lastLog: number}>;
 
 	/**
 	 * Creates a new SpawnManager instance.
@@ -151,19 +155,10 @@ export default class SpawnManager {
 			return;
 		}
 
-		let spawn = _.sample(availableSpawns);
-		if (option.preferClosestSpawn) {
-			const closestSpawn = _.min(spawns, spawn => spawn.pos.getRangeTo(option.preferClosestSpawn));
-			// Only spawn once preferred spawn is ready.
+		const spawn = this.getSpawnForOption(option, spawns, availableSpawns);
+		if (!spawn) return;
 
-			if (closestSpawn.pos.getRangeTo(option.preferClosestSpawn) < 3) {
-				if (!availableSpawns.includes(closestSpawn)) return;
-
-				spawn = closestSpawn;
-			}
-		}
-
-		if (this.trySpawnCreep(room, spawn, option)) {
+		if (this.trySpawnCreep(room, spawn, option) || this.trySpawnWhileStalled(room, options, option, spawns, availableSpawns)) {
 			this.spawnWaits.delete(room.name);
 		}
 		else {
@@ -199,6 +194,83 @@ export default class SpawnManager {
 	}
 
 	/**
+	 * Chooses the spawn to use for an option.
+	 *
+	 * @return {StructureSpawn}
+	 *   The spawn, or null if the preferred spawn is not ready yet.
+	 */
+	getSpawnForOption(option: SpawnOption, spawns: StructureSpawn[], availableSpawns: StructureSpawn[]): StructureSpawn | null {
+		if (option.preferClosestSpawn) {
+			const closestSpawn = _.min(spawns, spawn => spawn.pos.getRangeTo(option.preferClosestSpawn));
+			// Only spawn once preferred spawn is ready.
+
+			if (closestSpawn.pos.getRangeTo(option.preferClosestSpawn) < 3) {
+				return availableSpawns.includes(closestSpawn) ? closestSpawn : null;
+			}
+		}
+
+		return _.sample(availableSpawns);
+	}
+
+	/**
+	 * Spawns a creep the room can pay for if waiting for the wanted one leads
+	 * nowhere.
+	 *
+	 * @return {boolean}
+	 *   True if a creep was spawned.
+	 */
+	trySpawnWhileStalled(room: Room, options: SpawnOption[], wanted: SpawnOption, spawns: StructureSpawn[], availableSpawns: StructureSpawn[]): boolean {
+		const wait = this.getSpawnWait(room);
+		if (!updateSpawnWait(wait, room.energyAvailable, Game.time)) return false;
+
+		for (const candidate of this.getStallCandidates(room, options)) {
+			const spawn = this.getSpawnForOption(candidate, spawns, availableSpawns);
+			if (!spawn) continue;
+
+			const option = {...candidate, maxEnergy: room.energyAvailable};
+			if (!this.trySpawnCreep(room, spawn, option)) continue;
+
+			const getCost = (o: SpawnOption) => this.roles[o.role].calculateBodyCost(this.roles[o.role].getCreepBody(room, o));
+			hivemind.log('creeps', room.name).info(
+				'Spawning while stalled:',
+				`wanted=${wanted.role}`,
+				`wantedCost=${getCost(wanted)}`,
+				`chosen=${option.role}`,
+				`chosenCost=${getCost(option)}`,
+				`ticksWaited=${Game.time - wait.since}`,
+			);
+			return true;
+		}
+
+		return false;
+	}
+
+	/**
+	 * Lists the options to try in a stalled room, most important first.
+	 */
+	getStallCandidates(room: Room, options: SpawnOption[]): SpawnOption[] {
+		const sorted = options
+			.filter(option => option.priority >= 0)
+			.sort((a, b) => b.priority - a.priority || b.weight - a.weight);
+		const transporter = sorted.find(option => option.role === 'transporter');
+		const harvester = sorted.find(option => option.role === 'harvester');
+		// With enough stored energy, a transporter can fill up spawn and extensions.
+		const canRefill = room.getEffectiveAvailableEnergy() >= room.energyCapacityAvailable - room.energyAvailable;
+		const candidates = canRefill ? [transporter, harvester] : [harvester, transporter];
+		// Energy saved for a defender is not spent on something else.
+		if (room.defense.getEnemyStrength() === ENEMY_STRENGTH_NONE) candidates.push(...sorted);
+
+		return candidates.filter(Boolean);
+	}
+
+	getSpawnWait(room: Room) {
+		const wait = this.spawnWaits.get(room.name) || {since: Game.time, lastLog: Game.time, peakEnergy: 0, peakTime: Game.time};
+		this.spawnWaits.set(room.name, wait);
+
+		return wait;
+	}
+
+	/**
 	 * Regularly logs which spawn option a room has been waiting for.
 	 *
 	 * @param {Room} room
@@ -207,8 +279,7 @@ export default class SpawnManager {
 	 *   The spawn option that could not be spawned.
 	 */
 	logSpawnWait(room: Room, option: SpawnOption) {
-		const wait = this.spawnWaits.get(room.name) || {since: Game.time, lastLog: Game.time};
-		this.spawnWaits.set(room.name, wait);
+		const wait = this.getSpawnWait(room);
 		if (Game.time - wait.lastLog < spawnWaitLogInterval) return;
 
 		wait.lastLog = Game.time;

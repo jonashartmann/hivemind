@@ -196,7 +196,7 @@ export default class UpgraderSpawnRole extends SpawnRole {
 			.setPartLimit(WORK, option.mini ? 2 : (room.controller.level === 8 ? CONTROLLER_MAX_UPGRADE_PER_TICK : (option.maxWorkParts || MAX_CREEP_SIZE)))
 			.setMovementMode(hasEasyEnergyAccess ? MOVEMENT_MODE_SLOW : MOVEMENT_MODE_ROAD)
 			.setCarryContentLevel(0)
-			.setEnergyLimit(Math.min(room.energyCapacityAvailable, Math.max(room.energyCapacityAvailable * 0.9, room.energyAvailable)))
+			.setEnergyLimit(this.getEnergyLimit(option, Math.min(room.energyCapacityAvailable, Math.max(room.energyCapacityAvailable * 0.9, room.energyAvailable))))
 			.build();
 	}
 

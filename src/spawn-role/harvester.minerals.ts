@@ -65,12 +65,12 @@ export default class MineralHarvesterSpawnRole extends SpawnRole {
 	 * @return {string[]}
 	 *   A list of body parts the new creep should consist of.
 	 */
-	getCreepBody(room: Room): BodyPartConstant[] {
+	getCreepBody(room: Room, option?: MineralHarvesterSpawnOption): BodyPartConstant[] {
 		return (new BodyBuilder())
 			.setWeights({[CARRY]: 1, [WORK]: 10})
 			.setMovementMode(MOVEMENT_MODE_ROAD)
 			.setCarryContentLevel(0)
-			.setEnergyLimit(Math.min(room.energyCapacityAvailable, Math.max(room.energyCapacityAvailable * 0.9, room.energyAvailable)))
+			.setEnergyLimit(this.getEnergyLimit(option, Math.min(room.energyCapacityAvailable, Math.max(room.energyCapacityAvailable * 0.9, room.energyAvailable))))
 			.build();
 	}
 
