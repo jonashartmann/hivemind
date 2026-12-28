@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import {getEnergySourceWeight} from '../../src/utils/energy-source-weight.ts';
 
 class Source {}
 class Mineral {}
@@ -71,6 +72,7 @@ const DropSource = load('../../src/dispatcher/resource-source/drop.ts', {
 	'dispatcher/task-provider': {default: TaskProvider},
 	'room-defense': {ENEMY_STRENGTH_NONE: 0},
 	'utils/spawn-energy-reserve': {needsSpawnEnergyReserve: () => false},
+	'utils/energy-source-weight': {getEnergySourceWeight},
 });
 const ResourceSourceDispatcher = load('../../src/dispatcher/resource-source/dispatcher.ts', {
 	'dispatcher/dispatcher': {default: Dispatcher},
