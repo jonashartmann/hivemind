@@ -31,6 +31,10 @@ const stubs = {
 		cacheEmptySpawnOptionsFor(room, ttl, callback) {
 			return callback();
 		}
+
+		getEnergyLimit(option, defaultLimit) {
+			return defaultLimit;
+		}
 	}},
 };
 

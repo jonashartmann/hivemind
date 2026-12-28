@@ -60,10 +60,10 @@ export default class MuleSpawnRole extends SpawnRole {
 	 * @return {string[]}
 	 *   A list of body parts the new creep should consist of.
 	 */
-	getCreepBody(room: Room): BodyPartConstant[] {
+	getCreepBody(room: Room, option?: MuleSpawnOption): BodyPartConstant[] {
 		return (new BodyBuilder())
 			.setWeights({[CARRY]: 1})
-			.setEnergyLimit(Math.min(room.energyCapacityAvailable, Math.max(room.energyCapacityAvailable * 0.9, room.energyAvailable) * 0.7))
+			.setEnergyLimit(this.getEnergyLimit(option, Math.min(room.energyCapacityAvailable, Math.max(room.energyCapacityAvailable * 0.9, room.energyAvailable) * 0.7)))
 			.build();
 	}
 

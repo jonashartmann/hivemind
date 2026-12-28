@@ -4,6 +4,13 @@ export default class SpawnRole {
 	private roomTimeouts: Record<string, number> = {};
 
 	/**
+	 * Gets the energy limit for a body: the option's own limit if it has one.
+	 */
+	getEnergyLimit(option: SpawnOption | undefined, defaultLimit: number): number {
+		return option?.maxEnergy ?? defaultLimit;
+	}
+
+	/**
 	 * Adds spawn options for the given room.
 	 *
 	 * @param {Room} room
