@@ -1,6 +1,7 @@
 import TaskProvider from "dispatcher/task-provider";
 import { ENEMY_STRENGTH_NONE } from "room-defense";
 import { getDangerMatrix } from "utils/cost-matrix";
+import { getEnergySourceWeight } from "utils/energy-source-weight";
 import { getResourcesIn } from "utils/store";
 
 interface GraveSourceTask extends ResourceSourceTask {
@@ -47,7 +48,9 @@ export default class GraveSource extends TaskProvider<GraveSourceTask, ResourceS
 				const amount = target.store.getUsedCapacity(resourceType);
 				const option: GraveSourceTask = {
 					priority: 4,
-					weight: amount / (resourceType === RESOURCE_ENERGY ? 100 : 30), // @todo Also factor in distance.
+					weight: resourceType === RESOURCE_ENERGY
+						? getEnergySourceWeight(creep as Creep, target, amount)
+						: amount / 30, // @todo Also factor in distance.
 					type: this.getType(),
 					target: target.id,
 					resourceType: resourceType,

@@ -119,6 +119,8 @@ export default class HarvesterRole extends Role {
 	setHarvesterState(creep: HarvesterCreep, harvesting: boolean) {
 		creep.memory.harvesting = harvesting;
 		delete creep.memory.resourceTarget;
+		// A leftover delivery order would keep transporters away from its target.
+		delete creep.memory.order;
 	}
 
 	/**

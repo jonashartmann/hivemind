@@ -1,5 +1,6 @@
 import StructureSource from 'dispatcher/resource-source/structure';
 import { getResourcesIn } from 'utils/store';
+import {getEnergySourceWeight} from 'utils/energy-source-weight';
 
 interface ContainerSourceTask extends StructureSourceTask {
 	type: 'container';
@@ -39,7 +40,7 @@ export default class ContainerSource extends StructureSource<ContainerSourceTask
 		for (const container of containers) {
 			const option: ContainerSourceTask = {
 				priority: 1,
-				weight: container.store[RESOURCE_ENERGY] / 100, // @todo Also factor in distance.
+				weight: getEnergySourceWeight(creep as Creep, container, container.store[RESOURCE_ENERGY]),
 				type: this.getType(),
 				target: container.id,
 				resourceType: RESOURCE_ENERGY,
