@@ -113,7 +113,8 @@ export default class ScoutRole extends Role {
 		const targetPosition = new RoomPosition(25, 25, creep.memory.scoutTarget);
 		if (creep.interRoomTravel(targetPosition)) return;
 
-		this.chooseScoutTarget(creep);
+		// Don't pick a room again if we could not get there.
+		this.chooseScoutTarget(creep, creep.pos.roomName !== creep.memory.scoutTarget);
 	}
 
 	/**
