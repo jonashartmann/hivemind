@@ -5,8 +5,9 @@ Read this instead of searching for where things live.
 
 ## Commands
 
-- `npm run validate`: typecheck, lint on changed lines, unit tests, build, 1,500-tick scenario.
-  Prints one line per step and the scenario JSON; full output goes to `validate.log`.
+- `npm run validate`: typecheck, lint on changed lines, unit tests, build, and the scenarios that the
+  change needs (`-- --all` for every one). Prints one line per step and the scenario JSON; full output
+  goes to `validate.log`.
 - `npm run typecheck`, `npm run lint:changed`, `npm run build` (writes `dist/main.js`).
 - Lint is xo; only changed lines must pass. Style: tabs, single quotes, `_` lodash global.
 
@@ -48,3 +49,6 @@ Read this instead of searching for where things live.
 - Scenario: `test/scenario/run.js` runs `dist/main.js` on a local engine (4.3.4) for 1,500 ticks and
   fails on errors, bucket < 1000, no creeps, RCL < 2 or missing stats. Baseline about RCL 2,
   16 creeps. avgCpu is report only: it depends on how busy the machine is.
+- `test/scenario/movement.js`: basic creep movement (around walls, past a blocking creep, to another room,
+  unreachable target). About a minute. It and `run.js` run on every code change; attack and raid scenarios
+  only when their area changes (`scripts/select-scenarios.mjs`). CI and releases run all of them.
