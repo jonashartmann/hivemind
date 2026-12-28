@@ -158,7 +158,7 @@ export default class SpawnManager {
 		const spawn = this.getSpawnForOption(option, spawns, availableSpawns);
 		if (!spawn) return;
 
-		if (this.trySpawnCreep(room, spawn, option) || this.trySpawnWhileStalled(room, options, option, spawns, availableSpawns)) {
+		if (this.trySpawnCreep(room, spawn, option) || this.trySpawnWhileStalled(room, options, spawns, availableSpawns)) {
 			this.spawnWaits.delete(room.name);
 		}
 		else {
@@ -219,7 +219,7 @@ export default class SpawnManager {
 	 * @return {boolean}
 	 *   True if a creep was spawned.
 	 */
-	trySpawnWhileStalled(room: Room, options: SpawnOption[], wanted: SpawnOption, spawns: StructureSpawn[], availableSpawns: StructureSpawn[]): boolean {
+	trySpawnWhileStalled(room: Room, options: SpawnOption[], spawns: StructureSpawn[], availableSpawns: StructureSpawn[]): boolean {
 		const wait = this.getSpawnWait(room);
 		if (!updateSpawnWait(wait, room.energyAvailable, Game.time)) return false;
 
@@ -230,6 +230,7 @@ export default class SpawnManager {
 			const option = {...candidate, maxEnergy: room.energyAvailable};
 			if (!this.trySpawnCreep(room, spawn, option)) continue;
 
+			const wanted = utilities.getBestOption(options);
 			const getCost = (o: SpawnOption) => this.roles[o.role].calculateBodyCost(this.roles[o.role].getCreepBody(room, o));
 			hivemind.log('creeps', room.name).info(
 				'Spawning while stalled:',
