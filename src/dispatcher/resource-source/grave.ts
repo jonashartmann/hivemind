@@ -1,7 +1,7 @@
 import TaskProvider from "dispatcher/task-provider";
 import { ENEMY_STRENGTH_NONE } from "room-defense";
 import { getDangerMatrix } from "utils/cost-matrix";
-import { getEnergySourceWeight } from "utils/energy-source-weight";
+import {getEnergySourceWeight} from 'utils/energy-source-weight';
 import { getResourcesIn } from "utils/store";
 
 interface GraveSourceTask extends ResourceSourceTask {
