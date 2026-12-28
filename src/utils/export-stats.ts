@@ -4,6 +4,7 @@
  */
 
 import cache from 'utils/cache';
+import {getTopCreepCpu} from 'utils/creep-cpu';
 
 declare global {
 	interface Memory {
@@ -30,6 +31,8 @@ declare global {
 		totals: {cpu: number; energyHarvested: number; energyDelivered: number};
 		// Averages per remote mining operation; energy is net income.
 		remotes: Record<string, {cpu: number; energy: number; age: number}>;
+		// The creep that used the most CPU; cpu is its sum over the last 100 ticks.
+		topCreep?: {name: string; role: string; room: string; cpu: number};
 		// Fights seen in the last FIGHT_MEMORY ticks, so a once-a-minute poll does not miss short raids.
 		// defense: our rooms with player attackers (strength >= 2); offense: rooms outside ours where our creeps damaged another player's creeps or structures last tick.
 		fights?: {
@@ -177,6 +180,8 @@ export default function exportStats() {
 		if (data.parentId === 'creeps') creepCpu[id.replace('creeps_', '')] = Game.time - data.lastRun > 10 ? 0 : round(data.cpu ?? 0);
 	}
 
+	const topCreep = getTopCreepCpu();
+
 	const remotes: BotStats['remotes'] = {};
 	for (const [name, operation] of Object.entries(Game.operationsByType.mining ?? {})) {
 		remotes[name.replace('mine:', '')] = {
@@ -204,6 +209,7 @@ export default function exportStats() {
 			energyDelivered: totals.energyDelivered + deliveredEnergy,
 		},
 		remotes,
+		...(topCreep && {topCreep}),
 		fights: {
 			defense: remember(Memory.stats?.fights?.defense, defense),
 			offense: remember(Memory.stats?.fights?.offense, offense),

@@ -32,9 +32,14 @@ const getFreePort = () => new Promise(resolve => {
 			}
 		});
 		await server.start();
+		let topCreep = {cpu: 0}; // highest CPU one creep used over 100 ticks; report only, times vary between runs
 		for (let i = 0; i < TICKS; i++) {
 			await server.tick();
 			cpu.push(await bot.lastUsedCpu);
+			if ((i + 1) % 50 === 0) {
+				const top = JSON.parse(await bot.memory).stats?.topCreep;
+				if (top?.cpu > topCreep.cpu) topCreep = top;
+			}
 		}
 
 		const objects = await server.world.roomObjects(ROOM);
@@ -48,7 +53,7 @@ const getFreePort = () => new Promise(resolve => {
 		const {stats} = JSON.parse(await bot.memory);
 		const energyIncome = (stats?.totals?.energyHarvested ?? 0) + (stats?.totals?.energyDelivered ?? 0);
 		const energyPerCpu = Number((energyIncome / (stats?.totals?.cpu || 1)).toFixed(2));
-		const result = {ticks: TICKS, rcl: controller.level, progress: controller.progress, creeps, avgCpu: Number(avgCpu.toFixed(2)), maxCpu: Math.max(...cpu.map(c => c || 0)), bucket, errors: errors.length, engineErrors: engineErrors.length, energyIncome, energyPerCpu};
+		const result = {ticks: TICKS, rcl: controller.level, progress: controller.progress, creeps, avgCpu: Number(avgCpu.toFixed(2)), maxCpu: Math.max(...cpu.map(c => c || 0)), bucket, errors: errors.length, engineErrors: engineErrors.length, maxCreepCpu100: Number(topCreep.cpu.toFixed(2)), maxCreepCpuRole: topCreep.role, energyIncome, energyPerCpu};
 		console.log(JSON.stringify(result));
 		// Gate line for CI tooling: a PR fails if it is worse than master by more than this.
 		// ponytail: same-code runs differ by up to ~17% avgCpu, hence 25% and creeps -2; average several runs if it must be tighter.
