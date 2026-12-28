@@ -61,6 +61,8 @@ declare global {
 	}
 
 	interface BrawlerCreepHeapMemory extends CreepHeapMemory {
+		// Ids of targets we couldn't reach, with the time until we ignore them.
+		_unreachableTargets?: Record<string, number>;
 	}
 }
 
@@ -136,7 +138,10 @@ export default class BrawlerRole extends Role {
 	 *   The creep to run logic for.
 	 */
 	calculateMilitaryTarget(creep: BrawlerCreep) {
-		const best = utilities.getBestOption(this.getAvailableMilitaryTargets(creep));
+		const options = this.getAvailableMilitaryTargets(creep);
+		const unreachable = creep.heapMemory._unreachableTargets;
+		const reachable = unreachable ? options.filter(option => !(Game.time < unreachable[option.object.id]) || creep.pos.getRangeTo(option.object.pos) <= 3) : options;
+		const best = utilities.getBestOption(reachable.length > 0 ? reachable : options);
 
 		if (!best) {
 			delete creep.memory.order;
@@ -482,7 +487,7 @@ export default class BrawlerRole extends Role {
 		return false;
 	}
 
-	moveToEngageTarget(creep: BrawlerCreep, target: RoomObject | null) {
+	moveToEngageTarget(creep: BrawlerCreep, target: Creep | AnyStructure | null) {
 		if (!target) {
 			// @todo Still try to avoid other hostiles.
 			creep.whenInRange(10, new RoomPosition(25, 25, creep.pos.roomName), () => {});
@@ -493,11 +498,7 @@ export default class BrawlerRole extends Role {
 		if (creep.getActiveBodyparts(ATTACK)) {
 			// @todo Use custom cost matrix to determine which structures we may move through on our way to the target.
 			const ignore = (!creep.room.controller?.owner || (!creep.room.controller.my && !hivemind.relations.isAlly(creep.room.controller.owner.username)));
-			creep.moveTo(target, {
-				reusePath: 0,
-				ignoreDestructibleStructures: false,
-				maxRooms: 1,
-			});
+			this.chaseTarget(creep, target, 0);
 
 			return;
 		}
@@ -506,12 +507,7 @@ export default class BrawlerRole extends Role {
 			// @todo Use custom cost matrix to determine which structures we may move through on our way to the target.
 			const ignore = (!creep.room.controller?.owner || (!creep.room.controller.my && !hivemind.relations.isAlly(creep.room.controller.owner.username)));
 			if (creep.pos.getRangeTo(target.pos) >= 3) {
-				creep.moveTo(target, {
-					reusePath: 0,
-					ignoreDestructibleStructures: false,
-					maxRooms: 1,
-					range: 2,
-				});
+				this.chaseTarget(creep, target, 2);
 
 				return;
 			}
@@ -534,6 +530,15 @@ export default class BrawlerRole extends Role {
 
 		// Non-combat creeps just move toward their target.
 		creep.whenInRange(1, target, () => {});
+	}
+
+	/**
+	 * Moves towards a target, and ignores it for a while if it can't be reached.
+	 */
+	chaseTarget(creep: BrawlerCreep, target: Creep | AnyStructure, range: number) {
+		if (creep.chase(target.pos, range)) return;
+
+		creep.heapMemory._unreachableTargets = {...creep.heapMemory._unreachableTargets, [target.id]: (Game.time as number) + 10};
 	}
 
 	performTrainMove(creep: BrawlerCreep) {

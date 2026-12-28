@@ -30,6 +30,20 @@ class RoomPosition {
 	lookFor() {
 		return [];
 	}
+
+	findPathTo(target, {range, maxOps = 2000}) {
+		world.searches.push({target: encode(target), maxOps});
+		const end = isReachable(target) ? target : {x: Math.max(this.x, 30), y: target.y};
+		const path = [];
+		let {x, y} = this;
+		while ((x !== end.x || y !== end.y) && new RoomPosition(x, y, this.roomName).getRangeTo(target) > range) {
+			x += Math.sign(end.x - x);
+			y += Math.sign(end.y - y);
+			path.push({x, y, direction: new RoomPosition(x, y, this.roomName)});
+		}
+
+		return path;
+	}
 }
 
 Object.assign(globalThis, {
@@ -42,6 +56,10 @@ Object.assign(globalThis, {
 	LOOK_POWER_CREEPS: 'powerCreep',
 	LOOK_STRUCTURES: 'structure',
 	LOOK_CONSTRUCTION_SITES: 'constructionSite',
+	ATTACK: 'attack',
+	RANGED_ATTACK: 'ranged_attack',
+	HEAL: 'heal',
+	CLAIM: 'claim',
 	Creep: class {},
 	PowerCreep: class {},
 	_: {
@@ -74,17 +92,28 @@ const isReachable = pos => world.open || (pos.roomName === 'W1N1' && pos.x < 40)
 
 function getPath(start, {pos}, allowDanger, options) {
 	const maxOps = options.maxOps ?? 10_000;
-	world.searches.push({target: encode(pos), maxOps});
+	world.searches.push({target: encode(pos), maxOps, avoidNearbyCreeps: options.avoidNearbyCreeps});
 
 	const incomplete = !isReachable(pos);
 	const end = incomplete ? (world.partial ? {x: 30, y: pos.y} : start) : pos;
 	const path = [];
-	let {x, y} = start;
-	while (x !== end.x || y !== end.y) {
-		x += Math.sign(end.x - x);
-		y += Math.sign(end.y - y);
-		path.push(new RoomPosition(x, y, start.roomName));
+	let {x, y, roomName} = start;
+	const walkTo = goal => {
+		while (x !== goal.x || y !== goal.y) {
+			x += Math.sign(goal.x - x);
+			y += Math.sign(goal.y - y);
+			path.push(new RoomPosition(x, y, roomName));
+		}
+	};
+
+	// W2N1 is west of W1N1.
+	if (!incomplete && pos.roomName !== roomName) {
+		walkTo({x: 0, y});
+		[x, roomName] = [49, pos.roomName];
+		path.push(new RoomPosition(x, y, roomName));
 	}
+
+	walkTo(end);
 
 	return {path, incomplete, ops: incomplete ? maxOps : world.ops};
 }
@@ -105,7 +134,7 @@ const stubs = {
 		}
 	}},
 	'settings-manager': {default: {get: key => key === 'disableRoomVisuals'}},
-	utilities: {default: {getPath}},
+	utilities: {default: {getPath, getBestOption: list => [...list].sort((a, b) => b.priority - a.priority || b.weight - a.weight)[0]}},
 	'utils/serialization': {
 		encodePosition: encode,
 		decodePosition: decode,
@@ -126,7 +155,13 @@ function setup(changes = {}) {
 		pos: new RoomPosition(10, 10, 'W1N1'),
 		memory: {},
 		heapMemory: {},
-		room: {name: 'W1N1', visual: {text() {}}, calculateRoomPath: () => ['W2N1']},
+		room: {
+			get name() {
+				return creep.pos.roomName;
+			},
+			visual: {text() {}},
+			calculateRoomPath: () => ['W2N1'],
+		},
 		say() {},
 		move(pos) {
 			this.next = pos;
@@ -136,7 +171,8 @@ function setup(changes = {}) {
 	const tick = callback => {
 		const result = callback();
 		const moved = Boolean(creep.next);
-		creep.pos = creep.next ?? creep.pos;
+		if (creep.next && !creep.blocked) creep.pos = creep.next;
+		else if (creep.pos.roomName === 'W1N1' && creep.pos.x === 0) creep.pos = new RoomPosition(49, creep.pos.y, 'W2N1');
 		delete creep.next;
 		Game.time++;
 		return {result, moved};
@@ -216,6 +252,115 @@ test('an expensive repath delays the next one', () => {
 
 	// First path, repath, then another one 5 ticks later.
 	assert.equal(world.searches.length, 3);
+});
+
+// A cached path that starts in W2N1.
+const farPath = () => ({path: [40, 41, 42].map(x => encode(new RoomPosition(x, 10, 'W2N1'))), position: null});
+
+test('a hauler walks to a cached path in another room with one search', () => {
+	const {creep, tick} = setup({open: true});
+	creep.memory.cachedPath = farPath();
+	for (let i = 0; i < 40 && creep.pos.roomName === 'W1N1'; i++) tick(() => creep.followCachedPath());
+	assert.equal(creep.pos.roomName, 'W2N1');
+	assert.equal(world.searches.length, 1);
+});
+
+test('a hauler blocked for 3 ticks searches once more', () => {
+	const {creep, tick} = setup({open: true});
+	creep.memory.cachedPath = farPath();
+	for (let i = 0; i < 40 && creep.pos.roomName === 'W1N1'; i++) {
+		creep.blocked = i >= 3 && i < 6;
+		tick(() => creep.followCachedPath());
+	}
+
+	assert.equal(creep.pos.roomName, 'W2N1');
+	assert.deepEqual(world.searches.map(search => Boolean(search.avoidNearbyCreeps)), [false, true]);
+});
+
+test('a hauler rarely searches for an unreachable path start', () => {
+	const {creep, tick, fullSearches} = setup();
+	creep.memory.cachedPath = farPath();
+	for (let i = 0; i < 100; i++) tick(() => creep.followCachedPath());
+	assert.ok(fullSearches() <= 6);
+});
+
+for (const [x, reachable] of [[35, true], [45, false]]) {
+	test(`a blocked goTo() searches only for its target, reachable: ${reachable}`, () => {
+		const {creep, goTo, fullSearches} = setup();
+		const target = encode(new RoomPosition(x, 10, 'W1N1'));
+		creep.memory.go = {target, lastAccess: Game.time};
+		creep.memory.cachedPath = farPath();
+		for (let i = 0; i < 100; i++) {
+			const count = world.searches.length;
+			goTo(x);
+			assert.ok(world.searches.length <= count + 1);
+		}
+
+		assert.deepEqual([...new Set(world.searches.map(search => search.target))], [target]);
+		assert.ok(fullSearches() <= (reachable ? 1 : 6));
+		assert.equal(creep.pos.x, reachable ? 35 : 10);
+	});
+}
+
+const {default: BrawlerRole} = load('../../src/role/brawler.ts', stubs);
+
+function setupBrawler(part, positions) {
+	const context = setup();
+	const {creep, tick} = context;
+	const targets = positions.map(([x, y], i) => ({id: `t${i}`, pos: new RoomPosition(x, y, 'W1N1')}));
+	Game.getObjectById = id => targets.find(target => target.id === id);
+	creep.getActiveBodyparts = type => (type === part ? 1 : 0);
+
+	const role = new BrawlerRole();
+	// Earlier targets are preferred.
+	role.getAvailableMilitaryTargets = () => targets.map((object, i) => ({priority: 4, weight: -i, type: 'hostilecreep', object}));
+	const fight = () => tick(() => {
+		role.calculateMilitaryTarget(creep);
+		role.moveToEngageTarget(creep, Game.getObjectById(creep.memory.order.target));
+	});
+
+	return {...context, targets, fight};
+}
+
+for (const part of ['attack', 'ranged_attack']) {
+	test(`a brawler rarely searches for an unreachable target, ${part}`, () => {
+		const {fight, fullSearches} = setupBrawler(part, [[45, 10]]);
+		for (let i = 0; i < 100; i++) fight();
+		assert.ok(fullSearches() <= 6);
+	});
+}
+
+test('a brawler searches cheaply for an unreachable target that moves', () => {
+	const {fight, targets, fullSearches} = setupBrawler('attack', [[45, 10]]);
+	for (let i = 0; i < 100; i++) {
+		targets[0].pos = new RoomPosition(45, 10 + (i % 2), 'W1N1');
+		fight();
+	}
+
+	assert.ok(fullSearches() <= 6);
+	assert.ok(world.searches.every(search => search.maxOps === 2000 || search.maxOps === 500));
+});
+
+test('a brawler follows a reachable target that moves on every tick', () => {
+	const {creep, fight, targets} = setupBrawler('attack', [[15, 10]]);
+	for (let i = 0; i < 100; i++) {
+		targets[0].pos = new RoomPosition(15, 10 + (i % 2), 'W1N1');
+		assert.equal(fight().moved, true);
+	}
+
+	assert.equal(world.searches.length, 100);
+	assert.equal(creep.heapMemory._pathFailure, undefined);
+});
+
+test('a brawler leaves an unreachable target for a reachable one', () => {
+	const {creep, fight, targets} = setupBrawler('attack', [[45, 10], [10, 30]]);
+	fight();
+	assert.equal(fight().moved, true);
+	assert.equal(creep.memory.order.target, 't1');
+
+	targets[0].pos = new RoomPosition(creep.pos.x + 3, creep.pos.y, 'W1N1');
+	fight();
+	assert.equal(creep.memory.order.target, 't0');
 });
 
 test('a scout gives up on an unreachable room and picks another one', () => {
