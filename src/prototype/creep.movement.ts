@@ -90,7 +90,25 @@ declare global {
 		};
 	}
 
+	interface PathDelay {
+		count: number;
+		time: number;
+		until: number;
+	}
+
+	interface PathSearch {
+		time: number;
+		target: string;
+		ops: number;
+		incomplete: boolean;
+	}
+
 	interface CreepHeapMemory {
+		// Failed path search we're backing off from.
+		_pathFailure?: PathDelay & {target: string};
+		// Delay before a stuck creep may search again after an expensive repath.
+		_repathDelay?: PathDelay;
+		_lastSearch?: PathSearch;
 		_decodedCachedPath?: RoomPosition[];
 		_moveBlocked?: boolean;
 		_stuckDetection?: [RoomPosition, number];
@@ -110,6 +128,9 @@ declare global {
 
 	interface PowerCreepHeapMemory {
 		cachedPath?: CachedPath;
+		_pathFailure?: PathDelay & {target: string};
+		_repathDelay?: PathDelay;
+		_lastSearch?: PathSearch;
 		_decodedCachedPath?: RoomPosition[];
 		_moveBlocked?: boolean;
 		_stuckDetection?: [RoomPosition, number];
@@ -131,6 +152,19 @@ type GoToOptions = {
 	allowDanger?: boolean;
 	avoidNearbyCreeps?: boolean;
 };
+
+const EXPENSIVE_REPATH_OPS = 3000;
+const BACK_OFF_MAX_OPS = 500;
+
+/**
+ * Counts up a delay of 5, 10, 20, 40, 80 and at most 100 ticks.
+ */
+function nextDelay(previous?: PathDelay): PathDelay {
+	const time: number = Game.time;
+	const count = previous && time - previous.time <= 200 ? previous.count + 1 : 1;
+
+	return {count, time, until: time + Math.min(100, 5 * (2 ** (count - 1)))};
+}
 
 /**
  * Moves creep within a certain range of a target.
@@ -762,16 +796,14 @@ Creep.prototype.goTo = function (this: Creep | PowerCreep, target: RoomObject | 
 
 	const range = options.range || 0;
 	const targetPos = encodePosition(target);
-	const needsRepath = (this.heapMemory._stuckDetection?.[1] || 0) >= 2;
-	if (
-		!this.memory.go.target
-		|| this.memory.go.target !== targetPos
-		|| !this.hasCachedPath()
-		|| needsRepath
-	) {
+	const hasPathToTarget = this.memory.go.target === targetPos && this.hasCachedPath();
+	const needsRepath = (this.heapMemory._stuckDetection?.[1] || 0) >= 2
+		&& !(Game.time < this.heapMemory._repathDelay?.until);
+	if (!hasPathToTarget || needsRepath) {
 		if (needsRepath) options.avoidNearbyCreeps = true;
-		if (!this.calculateGoToPath(target, options)) {
-			hivemind.log('creeps', this.room.name).error('No path from', this.pos, 'to', target, 'found!');
+		// A failed repath keeps the old path, but never one to another target.
+		if (!this.calculateGoToPath(target, options) && !hasPathToTarget) {
+			this.clearCachedPath();
 			return false;
 		}
 	}
@@ -780,6 +812,10 @@ Creep.prototype.goTo = function (this: Creep | PowerCreep, target: RoomObject | 
 
 	if (this.hasArrived()) {
 		this.clearCachedPath();
+
+		// The partial path to an unreachable target is used up.
+		const failure = this.heapMemory._pathFailure;
+		if (failure?.target === targetPos && Game.time < failure.until && this.pos.getRangeTo(target) > range) return false;
 	}
 	else {
 		this.followCachedPath();
@@ -849,17 +885,21 @@ Creep.prototype.goTo = function (this: Creep | PowerCreep, target: RoomObject | 
  */
 Creep.prototype.calculateGoToPath = function (this: Creep | PowerCreep, target, options) {
 	const targetPos = encodePosition(target);
+	const isRepath = this.memory.go.target === targetPos && this.hasCachedPath();
 	this.memory.go.target = targetPos;
 
 	const path = this.calculatePath(target, options);
+	if (!path) return false;
 
-	if (path) {
-		this.setCachedPath(serializePositionPath([this.pos, ...path]));
-		delete this.heapMemory._stuckDetection;
-		return true;
+	if (isRepath) {
+		const search = this.heapMemory._lastSearch;
+		if (search.incomplete) return false;
+		if (search.ops >= EXPENSIVE_REPATH_OPS) this.heapMemory._repathDelay = nextDelay(this.heapMemory._repathDelay);
 	}
 
-	return false;
+	this.setCachedPath(serializePositionPath([this.pos, ...path]));
+	delete this.heapMemory._stuckDetection;
+	return true;
 };
 
 Creep.prototype.calculatePath = function (this: Creep | PowerCreep, target: RoomPosition, options?: GoToOptions): RoomPosition[] {
@@ -881,15 +921,34 @@ Creep.prototype.calculatePath = function (this: Creep | PowerCreep, target: Room
 	// Always allow pathfinding in current room.
 	pfOptions.whiteListRooms = [this.pos.roomName];
 
+	// Failed searches are expensive, so don't repeat them every tick.
+	const targetPos = encodePosition(target);
+	const failure = this.heapMemory._pathFailure;
+	const isBackingOff = failure && Game.time < failure.until;
+	if (isBackingOff) {
+		if (failure.target === targetPos) return null;
+
+		pfOptions.maxOps = BACK_OFF_MAX_OPS;
+	}
+
 	// Calculate a path to take.
 	const result = utilities.getPath(this.pos, {
 		pos: target,
 		range: options.range || 0,
 	}, false, pfOptions);
 
-	if (result) return result.path;
+	if (!result) return null;
 
-	return null;
+	this.heapMemory._lastSearch = {time: Game.time, target: targetPos, ops: result.ops, incomplete: result.incomplete};
+	if (!result.incomplete) {
+		if (failure?.target === targetPos) delete this.heapMemory._pathFailure;
+		return result.path;
+	}
+
+	if (!isBackingOff) this.heapMemory._pathFailure = {target: targetPos, ...nextDelay(failure)};
+	hivemind.log('creeps', this.room.name).error('No path from', this.pos, 'to', target, 'found!', result.ops, 'ops,', this.heapMemory._pathFailure.count, 'failures');
+
+	return result.path.length > 0 ? result.path : null;
 };
 
 /**

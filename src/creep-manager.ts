@@ -154,7 +154,11 @@ export default class CreepManager {
 		});
 
 		if (totalTime >= 5) {
-			hivemind.log('creeps', creep.room.name).error(creep.name, 'took', totalTime.toPrecision(3), 'CPU this tick!');
+			const search = creep.heapMemory._lastSearch;
+			const searchInfo = search?.time === Game.time
+				? ['Last search:', search.target, search.ops, 'ops,', search.incomplete ? 'incomplete' : 'complete']
+				: [];
+			hivemind.log('creeps', creep.room.name).error(creep.name, 'with role', roleId, 'took', totalTime.toPrecision(3), 'CPU this tick!', ...searchInfo);
 		}
 
 		this.recordCreepCpuStats(roleId, totalTime);
