@@ -53,8 +53,8 @@ const getFreePort = () => new Promise(resolve => {
 		const result = {ticks: TICKS, rcl: controller.level, progress: controller.progress, creeps, avgCpu: Number(avgCpu.toFixed(2)), maxCpu: Math.max(...cpu.map(c => c || 0)), bucket, errors: errors.length, engineErrors: engineErrors.length, maxCreepCpu100: Number(topCreep.cpu.toFixed(2)), maxCreepCpuRole: topCreep.role};
 		console.log(JSON.stringify(result));
 		// Gate line for CI tooling: a PR fails if it is worse than master by more than this.
-		// ponytail: same-code runs differ by up to ~17% avgCpu, hence 25% and creeps -2; average several runs if it must be tighter.
-		console.log(JSON.stringify({gate: {metrics: {avgCpu: result.avgCpu, creeps, rcl: result.rcl}, higherIsBetter: ['creeps', 'rcl'], tolerance: {avgCpu: '25%', creeps: 2, rcl: 0}}}));
+		// avgCpu is report only: it is wall time, and the same code takes twice as long when the machine is busy.
+		console.log(JSON.stringify({gate: {metrics: {creeps, rcl: result.rcl}, higherIsBetter: ['creeps', 'rcl'], tolerance: {creeps: 2, rcl: 0}}}));
 		const {stats} = JSON.parse(await bot.memory);
 		if (process.env.VERBOSE) console.log('[stats]', JSON.stringify(stats));
 
