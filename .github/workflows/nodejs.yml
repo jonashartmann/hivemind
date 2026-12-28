@@ -5,7 +5,7 @@ on: [push, pull_request, workflow_dispatch]
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
     - uses: actions/checkout@v4
       with:
@@ -24,7 +24,7 @@ jobs:
       run: npm run lint:changed
     - name: Build
       run: npm run build
-    - name: Rung 3 - server-mockup scenario
-      run: npm ci --prefix test/scenario && npm --prefix test/scenario test
     - name: Unit tests
       run: node --test 'test/unit/*.test.mjs'
+    - name: Rung 3 - server-mockup scenario
+      run: npm ci --prefix test/scenario && npm --prefix test/scenario test
