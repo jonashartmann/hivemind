@@ -121,6 +121,7 @@ test('the creep manager tracks creeps whose role ran, and no throttled ones', ()
 			return 0;
 		}},
 		'utils/creep-progress': {trackProgress},
+		'utils/creep-cpu': {recordCreepCpu() {}},
 	};
 	const module = {exports: {}};
 	new Function('require', 'module', 'exports', outputText)(name => stubs[name] ?? {}, module, module.exports);

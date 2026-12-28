@@ -58,6 +58,7 @@ test('throttled ticks count as 0', () => {
 	let throttled = false;
 	const CreepManager = load('../../src/creep-manager.ts', {
 		'utils/creep-cpu': creepCpu,
+		'utils/creep-progress': {trackProgress() {}},
 		'utils/cpu': {timeCall(key, callback) {
 			callback();
 			return 2;
