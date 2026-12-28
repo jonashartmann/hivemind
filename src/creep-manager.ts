@@ -2,6 +2,7 @@ import hivemind from 'hivemind';
 import Role from 'role/role';
 import {getThrottleOffset, throttle} from 'utils/throttle';
 import {timeCall} from 'utils/cpu';
+import {recordCreepCpu} from 'utils/creep-cpu';
 
 declare global {
 	interface CreepMemory {
@@ -158,6 +159,7 @@ export default class CreepManager {
 		}
 
 		this.recordCreepCpuStats(roleId, totalTime);
+		recordCreepCpu(creep.name, totalTime);
 		if (creep.memory.operation && Game.operations[creep.memory.operation]) {
 			Game.operations[creep.memory.operation].addCpuCost(totalTime);
 		}
