@@ -236,7 +236,7 @@ function exporter() {
 			room: {'room:W1N1': operation({cpu: 3}, 80)},
 		},
 	};
-	const module = load('../../src/utils/export-stats.ts', {'utils/cache': {default: {}}});
+	const module = load('../../src/utils/export-stats.ts', {'utils/cache': {default: {}}, 'utils/creep-cpu': {getTopCreepCpu: () => null}});
 	const run = () => {
 		module.default();
 		return Memory.stats;
