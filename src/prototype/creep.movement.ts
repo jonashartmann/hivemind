@@ -107,8 +107,8 @@ declare global {
 		// Failed path search we're backing off from.
 		_pathFailure?: PathDelay & {target: string};
 		// Failed route searches between rooms, by target.
-		_meshFailures?: Record<string, PathDelay>;
-		_routeFailures?: Record<string, PathDelay>;
+		_meshFailures?: Map<string, PathDelay>;
+		_routeFailures?: Map<string, PathDelay>;
 		// Delay before a stuck creep may search again after an expensive repath.
 		_repathDelay?: PathDelay;
 		_lastSearch?: PathSearch;
@@ -132,8 +132,8 @@ declare global {
 	interface PowerCreepHeapMemory {
 		cachedPath?: CachedPath;
 		_pathFailure?: PathDelay & {target: string};
-		_meshFailures?: Record<string, PathDelay>;
-		_routeFailures?: Record<string, PathDelay>;
+		_meshFailures?: Map<string, PathDelay>;
+		_routeFailures?: Map<string, PathDelay>;
 		_repathDelay?: PathDelay;
 		_lastSearch?: PathSearch;
 		_decodedCachedPath?: RoomPosition[];
@@ -171,20 +171,20 @@ function nextDelay(previous?: PathDelay): PathDelay {
 	return {count, time, until: time + Math.min(100, 5 * (2 ** (count - 1)))};
 }
 
-function isBackingOff(failures: Record<string, PathDelay>, target: string): boolean {
-	return Game.time < failures?.[target]?.until;
+function isBackingOff(failures: Map<string, PathDelay> | undefined, target: string): boolean {
+	return Game.time < failures?.get(target)?.until;
 }
 
 /**
  * Updates the failed route searches after searching for a target.
  */
-function rememberRouteSearch(failures: Record<string, PathDelay> = {}, target: string, found: boolean): Record<string, PathDelay> {
-	for (const key in failures) {
-		if (Game.time - failures[key].time > 200) delete failures[key];
+function rememberRouteSearch(target: string, found: boolean, failures = new Map<string, PathDelay>()) {
+	for (const [key, failure] of failures) {
+		if (Game.time - failure.time > 200) failures.delete(key);
 	}
 
-	if (found) delete failures[target];
-	else failures[target] = nextDelay(failures[target]);
+	if (found) failures.delete(target);
+	else failures.set(target, nextDelay(failures.get(target)));
 
 	return failures;
 }
@@ -998,7 +998,7 @@ Creep.prototype.moveToRoom = function (this: Creep | PowerCreep, roomName, allow
 
 		const path = this.calculateRoomPath(roomName, allowDanger);
 		// An empty path means we're already there, which is no failure.
-		this.heapMemory._routeFailures = rememberRouteSearch(this.heapMemory._routeFailures, roomName, Boolean(path));
+		this.heapMemory._routeFailures = rememberRouteSearch(roomName, Boolean(path), this.heapMemory._routeFailures);
 		if (_.size(path) < 1) {
 			// There is no valid path.
 			return false;
@@ -1163,7 +1163,7 @@ function initNavMemory(creep: Creep | PowerCreep, targetPos: RoomPosition, optio
 
 	const mesh = new NavMesh();
 	const path = mesh.findPath(creep.pos, targetPos, options);
-	creep.heapMemory._meshFailures = rememberRouteSearch(creep.heapMemory._meshFailures, pos, !path.incomplete);
+	creep.heapMemory._meshFailures = rememberRouteSearch(pos, !path.incomplete, creep.heapMemory._meshFailures);
 	creep.heapMemory._nmp = {
 		incomplete: path.incomplete,
 		path: path.path ? _.map(path.path, encodePosition) : null,

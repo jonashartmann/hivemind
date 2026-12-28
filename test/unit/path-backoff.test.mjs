@@ -265,7 +265,7 @@ test('a mesh path found after the back-off is used', () => {
 	travel('W2N1');
 	assert.equal(world.meshSearches, 2);
 	assert.equal(world.searches.at(-1).target, 'W1N1@30x10');
-	assert.deepEqual(creep.heapMemory._meshFailures, {});
+	assert.equal(creep.heapMemory._meshFailures.size, 0);
 });
 
 test('another room is served at once, the failed one stays blocked', () => {
