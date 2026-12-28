@@ -32,13 +32,15 @@ const getFreePort = () => new Promise(resolve => {
 			}
 		});
 		await server.start();
+		let topCreep = {cpu: 0}; // highest CPU one creep used over 100 ticks; report only, times vary between runs
 		let stuckTicksMax = 0;
 		for (let i = 0; i < TICKS; i++) {
 			await server.tick();
 			cpu.push(await bot.lastUsedCpu);
-			if (i % 50 === 49) {
-				const rooms = Object.values(JSON.parse(await bot.memory).stats?.stuckCreeps ?? {});
-				stuckTicksMax = Math.max(stuckTicksMax, ...rooms.map(room => room.stuckTicksMax));
+			if ((i + 1) % 50 === 0) {
+				const {stats} = JSON.parse(await bot.memory);
+				if (stats?.topCreep?.cpu > topCreep.cpu) topCreep = stats.topCreep;
+				stuckTicksMax = Math.max(stuckTicksMax, ...Object.values(stats?.stuckCreeps ?? {}).map(room => room.stuckTicksMax));
 			}
 		}
 
@@ -50,7 +52,7 @@ const getFreePort = () => new Promise(resolve => {
 		// Engine errors land in the processor log, not the bot console (e.g. version mismatches drop all intents).
 		const procLog = path.join(__dirname, 'server/logs/engine_processor.log');
 		const engineErrors = fs.existsSync(procLog) ? fs.readFileSync(procLog, 'utf8').split('\n').filter(l => l.startsWith('Error processing')) : [];
-		const result = {ticks: TICKS, rcl: controller.level, progress: controller.progress, creeps, avgCpu: Number(avgCpu.toFixed(2)), maxCpu: Math.max(...cpu.map(c => c || 0)), bucket, errors: errors.length, engineErrors: engineErrors.length, stuckTicksMax};
+		const result = {ticks: TICKS, rcl: controller.level, progress: controller.progress, creeps, avgCpu: Number(avgCpu.toFixed(2)), maxCpu: Math.max(...cpu.map(c => c || 0)), bucket, errors: errors.length, engineErrors: engineErrors.length, maxCreepCpu100: Number(topCreep.cpu.toFixed(2)), maxCreepCpuRole: topCreep.role, stuckTicksMax};
 		console.log(JSON.stringify(result));
 		// Gate line for CI tooling: a PR fails if it is worse than master by more than this.
 		// ponytail: same-code runs differ by up to ~17% avgCpu, hence 25% and creeps -2; average several runs if it must be tighter.
