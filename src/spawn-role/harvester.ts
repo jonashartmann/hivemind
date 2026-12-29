@@ -32,6 +32,13 @@ export default class HarvesterSpawnRole extends SpawnRole {
 				this.addAdditionalHarvesters(source, options);
 			}
 
+			// Replacements go just below every source without a harvester. That is
+			// still high enough to not wait until all builders are spawned.
+			const emptySourceWeights = options.filter(option => option.replacedWorkParts === undefined).map(option => option.weight);
+			for (const option of options) {
+				if (option.replacedWorkParts !== undefined) option.weight += Math.min(1, ...emptySourceWeights);
+			}
+
 			return options;
 		});
 	}
@@ -119,8 +126,8 @@ export default class HarvesterSpawnRole extends SpawnRole {
 
 		options.push({
 			priority: 4,
-			// Sources without any harvester come first.
-			weight: -this.getMinSpawnDistance(source) / 100,
+			// Closer sources first. getSpawnOptions() adds the base weight.
+			weight: -this.getMinSpawnDistance(source) / 1000,
 			source: source.id,
 			preferClosestSpawn: source.pos,
 			size: this.getMaxWorkParts(source),

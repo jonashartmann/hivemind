@@ -165,6 +165,12 @@ test('a source without a harvester ranks above a replacement', () => {
 	}
 });
 
+test('a replacement goes before builders', () => {
+	// Builders have priority 4 and weight 0.5.
+	const [option] = getOptions(makeRoom());
+	assert.ok(option.weight > 0.5);
+});
+
 test('RCL 3 keeps adding harvesters up to the harvest spots', () => {
 	assert.deepEqual(getOptions(makeRoom({level: 3})), []);
 
