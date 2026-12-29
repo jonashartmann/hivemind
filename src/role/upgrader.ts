@@ -5,6 +5,7 @@ import balancer from 'excess-energy-balancer';
 import cache from 'utils/cache';
 import Role from 'role/role';
 import TransporterRole from 'role/transporter';
+import {mayUpgrade} from 'utils/upgrade-budget';
 
 const CONTROLLER_SIGN = 'A swarm is a sentient beast';
 
@@ -104,7 +105,7 @@ export default class UpgraderRole extends Role {
 		}
 		else {
 			creep.whenInRange(3, controller, () => {
-				const result = creep.upgradeController(controller);
+				const result = mayUpgrade(creep.room) ? creep.upgradeController(controller) : null;
 				if (controller.level == 8 && result == OK) {
 					const amount = Math.min(creep.store[RESOURCE_ENERGY], creep.getActiveBodyparts(WORK) * UPGRADE_CONTROLLER_POWER);
 					balancer.recordGplEnergy(amount);
