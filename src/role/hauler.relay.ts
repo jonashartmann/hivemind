@@ -13,6 +13,7 @@ import {encodePosition, decodePosition, serializePositionPath} from 'utils/seria
 import {getResourcesIn} from 'utils/store';
 import {needsSpawnEnergyReserve} from 'utils/spawn-energy-reserve';
 import cache from 'utils/cache';
+import {addDeliveredEnergy} from 'utils/export-stats';
 import Operation from 'operation/operation';
 
 declare global {
@@ -30,6 +31,7 @@ declare global {
 
 	interface RelayHaulerCreepHeapMemory extends CreepHeapMemory {
 		deliveryTarget?: Id<AnyStoreStructure>;
+		lastEnergy?: number;
 		order?: ResourceDestinationTask;
 		pickupTarget?: Id<Resource | Tombstone | Ruin | StructureContainer>;
 	}
@@ -55,6 +57,10 @@ export default class RelayHaulerRole extends Role {
 	run(creep: RelayHaulerCreep) {
 		if (!hivemind.segmentMemory.isReady()) return;
 
+		// Needs to happen before startPickup() changes the creep's operation.
+		this.recordDelivery(creep);
+		this.chargeUpkeep(creep);
+
 		// @todo If empty, but there's no operation, return home and wait (or suicide).
 
 		const isEmpty = creep.store.getUsedCapacity() === 0;
@@ -73,6 +79,19 @@ export default class RelayHaulerRole extends Role {
 		}
 
 		this.performPickup(creep);
+	}
+
+	/**
+	 * Counts energy the creep got rid of since the last tick as delivered.
+	 */
+	recordDelivery(creep: RelayHaulerCreep) {
+		const energy = creep.store.getUsedCapacity(RESOURCE_ENERGY);
+		const delivered = (creep.heapMemory.lastEnergy ?? 0) - energy;
+		creep.heapMemory.lastEnergy = energy;
+		if (delivered <= 0) return;
+
+		creep.operation?.addResourceGain(delivered, RESOURCE_ENERGY);
+		addDeliveredEnergy(delivered);
 	}
 
 	startPickup(creep: RelayHaulerCreep) {
@@ -269,7 +288,7 @@ export default class RelayHaulerRole extends Role {
 		creep.whenInRange(1, target, () => {
 			for (const resourceType of getResourcesIn(creep.store)) {
 				if (creep.transfer(target, resourceType) === OK) {
-					creep.operation?.addResourceGain(creep.store.getUsedCapacity(resourceType), resourceType);
+					this.recordOtherGain(creep, resourceType);
 					break;
 				}
 			}
@@ -322,7 +341,7 @@ export default class RelayHaulerRole extends Role {
 			// If there's no place to deliver, just drop the energy on the spot, somebody will probably pick it up.
 			for (const resourceType of getResourcesIn(creep.store)) {
 				if (creep.drop(resourceType) === OK) {
-					creep.operation?.addResourceGain(creep.store.getUsedCapacity(resourceType), resourceType);
+					this.recordOtherGain(creep, resourceType);
 					break;
 				}
 			}
@@ -333,11 +352,18 @@ export default class RelayHaulerRole extends Role {
 		creep.whenInRange(0, storageLocation, () => {
 			for (const resourceType of getResourcesIn(creep.store)) {
 				if (creep.drop(resourceType) === OK) {
-					creep.operation?.addResourceGain(creep.store.getUsedCapacity(resourceType), resourceType);
+					this.recordOtherGain(creep, resourceType);
 					break;
 				}
 			}
 		});
+	}
+
+	recordOtherGain(creep: RelayHaulerCreep, resourceType: ResourceConstant) {
+		// Energy is counted by recordDelivery().
+		if (resourceType === RESOURCE_ENERGY) return;
+
+		creep.operation?.addResourceGain(creep.store.getUsedCapacity(resourceType), resourceType);
 	}
 
 	performRelay(creep: RelayHaulerCreep) {

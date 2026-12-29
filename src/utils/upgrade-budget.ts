@@ -1,7 +1,10 @@
+/* global CONTROLLER_DOWNGRADE WORK */
+
 /**
  * Sizes upgrading in RCL 4-7 rooms by the energy they have to spare.
  */
 
+import cache from 'utils/cache';
 import container from 'utils/container';
 import {ENEMY_STRENGTH_NONE} from 'room-defense';
 
@@ -106,4 +109,23 @@ export function getWantedUpgradeParts(room: Room): number {
 		room.memory.upgradeBudget?.surplus || 0,
 		hasEasyEnergyAccess ? 1 : 2,
 	);
+}
+
+/**
+ * Checks if upgraders in this room may upgrade in this tick. While stored
+ * energy is below the reserve, they only do so for a share of the time.
+ */
+export function mayUpgrade(room: Room): boolean {
+	return cache.inObject(room, 'mayUpgrade', 1, () => {
+		if (!usesUpgradeBudget(room)) return true;
+
+		const controller = room.controller;
+		if (controller.ticksToDowngrade < CONTROLLER_DOWNGRADE[controller.level] * 0.5) return true;
+		if (controller.progress > controller.progressTotal) return true;
+		if (room.getEffectiveAvailableEnergy() >= getUpgradeReserve(room)) return true;
+
+		const existing = _.sum(room.creepsByRole.upgrader, creep => creep.getActiveBodyparts(WORK));
+
+		return Game.time % 100 < 100 * getWantedUpgradeParts(room) / existing;
+	});
 }

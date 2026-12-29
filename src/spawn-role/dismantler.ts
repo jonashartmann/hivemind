@@ -1,4 +1,4 @@
-/* global MOVE WORK */
+/* global WORK RESOURCE_ENERGY */
 
 import getDismantlerBody from 'creep/dismantler-body';
 import RemoteMiningOperation from 'operation/remote-mining';
@@ -156,10 +156,14 @@ export default class DismantlerSpawnRole extends SpawnRole {
 	}
 
 	/**
-	 * Counts the dismantlers sent to clear a remote path.
+	 * Counts and charges the dismantlers sent to clear a remote path.
 	 */
-	onSpawn(room: Room, option: DismantlerSpawnOption) {
-		if (option.operation) Game.operationsByType.mining[option.operation]?.countDismantler(option.source);
+	onSpawn(room: Room, option: DismantlerSpawnOption, body: BodyPartConstant[]) {
+		if (!option.operation) return;
+
+		const operation = Game.operationsByType.mining[option.operation];
+		operation?.countDismantler(option.source);
+		operation?.addResourceCost(this.calculateBodyCost(body), RESOURCE_ENERGY);
 	}
 
 	/**

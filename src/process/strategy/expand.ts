@@ -53,6 +53,7 @@ declare global {
 }
 
 let lastCleanup = 0;
+let lastCpuBudgetAllowed: boolean;
 
 let expansionTargetScoringProgress: {
 	rooms: Record<string, boolean>;
@@ -132,10 +133,76 @@ export default class ExpandProcess extends Process {
 
 		const cpuStats = this.getCpuStats();
 
-		return hasFreeControlLevels
+		const mayClaim = hasFreeControlLevels
 			&& mayHaveMoreRooms
 			&& cpuStats.shortTermCpuUsage < cpuStats.cpuLimit
 			&& cpuStats.longTermCpuUsage < cpuStats.cpuLimit;
+		// Remote rooms, and therefore their CPU cost, are unknown without segments.
+		if (!mayClaim || !hivemind.segmentMemory.isReady()) return false;
+
+		const budget = this.getCpuBudget();
+		if (!budget) return true;
+
+		if (budget.allowed !== lastCpuBudgetAllowed) {
+			lastCpuBudgetAllowed = budget.allowed;
+			hivemind.log('strategy').info(
+				'CPU for claiming a room: average', budget.average.toFixed(2),
+				'+ growth', budget.growth.toFixed(2),
+				'+ new room', budget.roomCost.toFixed(2),
+				'/ limit', Game.cpu.limit,
+				budget.allowed ? '=> allowed' : '=> not allowed',
+			);
+		}
+
+		return budget.allowed;
+	}
+
+	/**
+	 * Gets CPU use of each owned room, including its share of remote mining.
+	 */
+	getRoomCpuUsage(): Record<string, number> {
+		const usage: Record<string, number> = {};
+		for (const room of Game.myRooms) {
+			usage[room.name] = Game.operationsByType.room[`room:${String(room.name)}`]?.getStat('cpu') ?? 0;
+		}
+
+		for (const operation of Object.values(Game.operationsByType.mining)) {
+			const locations = operation.getMiningLocationsByRoom();
+			const sourceCount = Object.values(locations).flat().length;
+			for (const roomName in locations) {
+				if (roomName in usage) usage[roomName] += operation.getStat('cpu') * locations[roomName].length / sourceCount;
+			}
+		}
+
+		return usage;
+	}
+
+	/**
+	 * Checks if there is CPU for one more room once all rooms are developed.
+	 *
+	 * @param {string} abandonedRoom
+	 *   Name of a room to leave out, as if we had given it up already.
+	 *
+	 * @return {object}
+	 *   The result, or null if there is no developed room to measure.
+	 */
+	getCpuBudget(abandonedRoom?: string) {
+		const usage = this.getRoomCpuUsage();
+		const rooms = Game.myRooms.filter(room => room.name !== abandonedRoom);
+		const isDeveloped = (room: Room) => room.controller.level >= 4 && Boolean(room.storage);
+		const developedCosts = rooms.filter(room => isDeveloped(room)).map(room => usage[room.name]);
+		if (developedCosts.length === 0) return null;
+
+		const roomCost = Math.max(...developedCosts);
+		let growth = 0;
+		for (const room of rooms) {
+			if (!isDeveloped(room)) growth += Math.max(0, roomCost - usage[room.name]);
+		}
+
+		const average = Math.max(stats.getStat('cpu_total', 1000), stats.getStat('cpu_total', 10_000))
+			- (usage[abandonedRoom] ?? 0);
+
+		return {average, growth, roomCost, allowed: average + growth + roomCost <= Game.cpu.limit};
 	}
 
 	/**
@@ -619,6 +686,13 @@ export default class ExpandProcess extends Process {
 
 		const roomName = shardMemory.info.rooms.worstRoom.name;
 		if (!Game.rooms[roomName] || !Game.rooms[roomName].isMine()) return;
+
+		// Don't give up a room for an expansion we couldn't afford afterwards.
+		if (!hasTooManyRooms) {
+			if (!hivemind.segmentMemory.isReady()) return;
+			const budget = this.getCpuBudget(roomName);
+			if (budget && !budget.allowed) return;
+		}
 
 		Game.rooms[roomName].setEvacuating(true);
 		this.memory.evacuatingRoom = {

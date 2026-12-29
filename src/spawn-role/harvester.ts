@@ -10,6 +10,8 @@ interface HarvesterSpawnOption extends SpawnOption {
 	source: Id<Source>;
 	size: number;
 	force: boolean;
+	// WORK parts of the harvesters this one is meant to replace.
+	replacedWorkParts?: number;
 }
 
 export default class HarvesterSpawnRole extends SpawnRole {
@@ -30,6 +32,13 @@ export default class HarvesterSpawnRole extends SpawnRole {
 				this.addAdditionalHarvesters(source, options);
 			}
 
+			// Replacements go just below every source without a harvester. That is
+			// still high enough to not wait until all builders are spawned.
+			const emptySourceWeights = options.filter(option => option.replacedWorkParts === undefined).map(option => option.weight);
+			for (const option of options) {
+				if (option.replacedWorkParts !== undefined) option.weight += Math.min(1, ...emptySourceWeights);
+			}
+
 			return options;
 		});
 	}
@@ -44,11 +53,9 @@ export default class HarvesterSpawnRole extends SpawnRole {
 	 */
 	addInitialHarvester(source: Source, options: HarvesterSpawnOption[]) {
 		// Spawn new harvester before previous harvester dies.
-		const spawns = _.filter(Game.spawns, spawn => spawn.room.name === source.room.name);
-		const minSpawnDistance = _.min(_.map(spawns, spawn => spawn.pos.getRangeTo(source.pos)));
-		const activeHarvesters = _.filter(source.harvesters, creep => creep.spawning || creep.ticksToLive > creep.body.length * CREEP_SPAWN_TIME + minSpawnDistance);
+		const minSpawnDistance = this.getMinSpawnDistance(source);
 
-		if (activeHarvesters.length > 0) return;
+		if (this.getActiveHarvesters(source).length > 0) return;
 		if (!this.isSourceSafe(source)) return;
 
 		const force = this.isSmallHarvesterNeeded(source.room);
@@ -71,8 +78,12 @@ export default class HarvesterSpawnRole extends SpawnRole {
 	 *   A list of spawn options to add to.
 	 */
 	addAdditionalHarvesters(source: Source, options: HarvesterSpawnOption[]) {
-		// Starting from RCL 4, 1 harvester per source should always be enough.
-		if (source.room.controller.level > 3) return;
+		// Starting from RCL 4, 1 harvester per source should always be enough,
+		// as long as it is not too small.
+		if (source.room.controller.level > 3) {
+			this.addReplacementHarvester(source, options);
+			return;
+		}
 
 		// Don't spawn more harvesters than we have space for.
 		if (source.harvesters.length >= source.getNumHarvestSpots()) return;
@@ -83,8 +94,7 @@ export default class HarvesterSpawnRole extends SpawnRole {
 			totalWorkParts += creep.getActiveBodyparts(WORK) || 0;
 		}
 
-		const spawns = _.filter(Game.spawns, spawn => spawn.room.name === source.room.name);
-		const minSpawnDistance = _.min(_.map(spawns, spawn => spawn.pos.getRangeTo(source.pos)));
+		const minSpawnDistance = this.getMinSpawnDistance(source);
 		const maxParts = this.getMaxWorkParts(source);
 		if (totalWorkParts < maxParts) {
 			options.push({
@@ -96,6 +106,64 @@ export default class HarvesterSpawnRole extends SpawnRole {
 				force: false,
 			});
 		}
+	}
+
+	/**
+	 * Offers a harvester to take over a source from much smaller ones.
+	 *
+	 * @param {Source} source
+	 *   The source to spawn a harvester for.
+	 * @param {Object[]} options
+	 *   A list of spawn options to add to.
+	 */
+	addReplacementHarvester(source: Source, options: HarvesterSpawnOption[]) {
+		const harvesters = this.getActiveHarvesters(source);
+		if (harvesters.length === 0) return;
+
+		const workParts = _.sum(harvesters, creep => creep.getActiveBodyparts(WORK));
+		if (workParts >= this.getFullSize(source) / 2) return;
+		if (!this.isSourceSafe(source)) return;
+
+		options.push({
+			priority: 4,
+			// Closer sources first. getSpawnOptions() adds the base weight.
+			weight: -this.getMinSpawnDistance(source) / 1000,
+			source: source.id,
+			preferClosestSpawn: source.pos,
+			size: this.getMaxWorkParts(source),
+			force: false,
+			replacedWorkParts: workParts,
+		});
+	}
+
+	getMinSpawnDistance(source: Source): number {
+		const spawns = _.filter(Game.spawns, spawn => spawn.room.name === source.room.name);
+
+		return _.min(_.map(spawns, spawn => spawn.pos.getRangeTo(source.pos)));
+	}
+
+	/**
+	 * Gets a source's harvesters that do not need a successor yet.
+	 */
+	getActiveHarvesters(source: Source): HarvesterCreep[] {
+		const minSpawnDistance = this.getMinSpawnDistance(source);
+
+		return _.filter(source.harvesters, creep => creep.spawning || creep.ticksToLive > (creep.body.length * CREEP_SPAWN_TIME) + minSpawnDistance);
+	}
+
+	/**
+	 * Gets the number of work parts a harvester should have: enough to empty the
+	 * source, or as many as the room can pay for.
+	 */
+	getFullSize(source: Source): number {
+		const size = this.getMaxWorkParts(source);
+		const body = this.getCreepBody(source.room, {priority: 4, weight: 0, source: source.id, size, force: false});
+
+		return Math.min(size / this.getHarvesterSizeFactor(source.room), this.countWorkParts(body));
+	}
+
+	countWorkParts(body: BodyPartConstant[]): number {
+		return _.filter(body, part => part === WORK).length;
 	}
 
 	isSourceSafe(source: Source) {
@@ -190,13 +258,22 @@ export default class HarvesterSpawnRole extends SpawnRole {
 		const hasSpawnAtSource = _.some(room.myStructuresByType[STRUCTURE_SPAWN], s => source.pos.getRangeTo(s.pos) <= 2 && s.isOperational());
 		const hasFewExtensions = room.energyCapacityAvailable < SPAWN_ENERGY_CAPACITY * 2;
 
-		return (new BodyBuilder())
+		const body = (new BodyBuilder())
 			.setWeights({[WORK]: 4, [CARRY]: 1})
 			.setPartLimit(WORK, option.size)
 			.setMovementMode(hasSpawnAtSource || hasFewExtensions ? MOVEMENT_MODE_MINIMAL : MOVEMENT_MODE_ROAD)
 			.setCarryContentLevel(0)
 			.setEnergyLimit(this.getEnergyLimit(option, Math.min(room.energyCapacityAvailable, Math.max(option.force ? SPAWN_ENERGY_CAPACITY : room.energyCapacityAvailable, room.energyAvailable))))
 			.build();
+
+		// A replacement spawned smaller is of no use: it needs half of the full
+		// size, and twice the old size to take over the source.
+		if (option.maxEnergy && option.replacedWorkParts !== undefined) {
+			const minSize = Math.max(this.getFullSize(source) / 2, 2 * option.replacedWorkParts);
+			if (this.countWorkParts(body) < minSize) return [];
+		}
+
+		return body;
 	}
 
 	/**

@@ -42,6 +42,8 @@ export default class MineBuilderRole extends Role {
 		// @todo Take from haulers when next to them. Also take from harvesters when building container so they don't have to.
 		if (!hivemind.segmentMemory.isReady()) return;
 
+		this.chargeUpkeep(creep);
+
 		if (creep.heapMemory.suicideSpawn) {
 			this.performRecycle(creep);
 		}
