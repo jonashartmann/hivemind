@@ -24,8 +24,15 @@ declare global {
 			safeMode: number; safeModeCooldown: number; safeModeAvailable: number;
 			spawnWait: number;
 			rampartsSealed?: number; rampartHitsMin?: number;
+			cpu?: number;
 		}>;
 		processes: Record<string, number>;
+		// Smoothed CPU per creep role, 0 for roles without creeps.
+		creepCpu: Record<string, number>;
+		// Counters that only go up.
+		totals: {cpu: number; energyHarvested: number; energyDelivered: number};
+		// Averages per remote mining operation; energy is net income.
+		remotes: Record<string, {cpu: number; energy: number; age: number}>;
 		// The creep that used the most CPU; cpu is its sum over the last 100 ticks.
 		topCreep?: {name: string; role: string; room: string; cpu: number};
 		// Fights seen in the last FIGHT_MEMORY ticks, so a once-a-minute poll does not miss short raids.
@@ -43,6 +50,17 @@ declare global {
 const FIGHT_MEMORY = 100;
 const COMBAT_PARTS = new Set<BodyPartConstant>([ATTACK, RANGED_ATTACK, CLAIM]);
 const NPCS = new Set(['Invader', 'Source Keeper']);
+
+// Energy left in our own sources at the last export.
+const sourceEnergy: Record<string, number> = {};
+// Energy delivered by relay haulers since the last export.
+let deliveredEnergy = 0;
+
+export function addDeliveredEnergy(amount: number) {
+	deliveredEnergy += amount;
+}
+
+const round = (value: number) => Number(value.toFixed(3));
 
 // Players our creeps attacked in this room last tick (event log), and how many of our creeps did it.
 function attacksBy(room: Room): Sighting | null {
@@ -109,6 +127,7 @@ export default function exportStats() {
 		if (attacks) offense[room.name] = attacks;
 	}
 
+	let energyHarvested = 0;
 	const rooms: BotStats['rooms'] = {};
 	for (const room of Object.values(Game.rooms)) {
 		if (!room.controller?.my) continue;
@@ -117,6 +136,13 @@ export default function exportStats() {
 		const strength = players.length > 0 ? room.defense.getEnemyStrength() : 0;
 		if (strength >= 2) defense[room.name] = {strength, players: players.filter(name => name !== 'Invader')};
 
+		// Regeneration raises the energy again and is ignored.
+		for (const source of room.sources) {
+			energyHarvested += Math.max(0, (sourceEnergy[source.id] ?? 0) - source.energy);
+			sourceEnergy[source.id] = source.energy;
+		}
+
+		const operation = Game.operationsByType.room?.[`room:${String(room.name)}`];
 		const towers = room.myStructuresByType[STRUCTURE_TOWER] ?? [];
 		// Checking every planned rampart is too expensive to do each tick.
 		// The planner is missing right after a global reset, which would read as sealed.
@@ -143,30 +169,54 @@ export default function exportStats() {
 			safeModeAvailable: room.controller.safeModeAvailable,
 			spawnWait: container.get('SpawnManager').getSpawnWaitTicks(room),
 			...ramparts,
+			...(operation && {cpu: round(operation.getStat('cpu'))}),
 		};
 	}
 
-	// Smoothed CPU of the kernel's top-level processes.
+	// Smoothed CPU of the kernel's top-level processes and of the creep roles.
 	const processes: Record<string, number> = {};
+	const creepCpu: Record<string, number> = {};
 	const processMemory = Memory.hivemind?.process ?? {};
 	for (const [id, data] of Object.entries(processMemory)) {
-		if (data.parentId === 'root') processes[id] = Number((data.cpu ?? 0).toFixed(3));
+		if (data.parentId === 'root') processes[id] = round(data.cpu ?? 0);
+		// The stored value stays when a role has no creeps left.
+		if (data.parentId === 'creeps') creepCpu[id.replace('creeps_', '')] = Game.time - data.lastRun > 10 ? 0 : round(data.cpu ?? 0);
 	}
 
 	const topCreep = getTopCreepCpu();
 
+	const remotes: BotStats['remotes'] = {};
+	for (const [name, operation] of Object.entries(Game.operationsByType.mining ?? {})) {
+		remotes[name.replace('mine:', '')] = {
+			cpu: round(operation.getStat('cpu')),
+			energy: round(operation.getStat(RESOURCE_ENERGY)),
+			age: operation.getAge(),
+		};
+	}
+
+	const used: number = Game.cpu.getUsed();
+	const totals: BotStats['totals'] = Memory.stats?.totals ?? {cpu: 0, energyHarvested: 0, energyDelivered: 0};
+
 	Memory.stats = {
 		time: Game.time,
-		cpu: {used: Game.cpu.getUsed(), limit: Game.cpu.limit, bucket: Game.cpu.bucket},
+		cpu: {used, limit: Game.cpu.limit, bucket: Game.cpu.bucket},
 		gcl: {level: Game.gcl.level, progress: Game.gcl.progress, progressTotal: Game.gcl.progressTotal},
 		credits: Game.market.credits,
 		creeps,
 		rooms,
 		processes,
+		creepCpu,
+		totals: {
+			cpu: totals.cpu + used,
+			energyHarvested: totals.energyHarvested + energyHarvested,
+			energyDelivered: totals.energyDelivered + deliveredEnergy,
+		},
+		remotes,
 		...(topCreep && {topCreep}),
 		fights: {
 			defense: remember(Memory.stats?.fights?.defense, defense),
 			offense: remember(Memory.stats?.fights?.offense, offense),
 		},
 	};
+	deliveredEnergy = 0;
 }

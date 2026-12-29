@@ -662,10 +662,11 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 			room.memory.remoteSafeModeSpawns[name] = Game.time;
 		}
 
-		// @todo Also count cost of sk killer creeps.
-		if (!('targetPos' in option)) return;
+		// Haulers and builders change rooms, their roles charge them per tick.
+		if (option.unitType === 'hauler' || option.unitType === 'builder') return;
 
-		const operationName = 'mine:' + option.targetPos.roomName;
+		const roomName = option.unitType === 'skKiller' ? option.targetRoom : option.targetPos.roomName;
+		const operationName = `mine:${String(roomName)}`;
 		const operation = Game.operations[operationName];
 		if (!operation) return;
 
