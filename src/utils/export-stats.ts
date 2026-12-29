@@ -33,6 +33,8 @@ declare global {
 		totals: {cpu: number; energyHarvested: number; energyDelivered: number};
 		// Averages per remote mining operation; energy is net income.
 		remotes: Record<string, {cpu: number; energy: number; age: number}>;
+		// Number of remote mining rooms: wanted, in use and possible.
+		remoteMining?: {target: number; active: number; available: number};
 		// The creep that used the most CPU; cpu is its sum over the last 100 ticks.
 		topCreep?: {name: string; role: string; room: string; cpu: number};
 		// Fights seen in the last FIGHT_MEMORY ticks, so a once-a-minute poll does not miss short raids.
@@ -194,6 +196,8 @@ export default function exportStats() {
 		};
 	}
 
+	const remoteMining = Memory.strategy?.remoteHarvesting;
+
 	const used: number = Game.cpu.getUsed();
 	const totals: BotStats['totals'] = Memory.stats?.totals ?? {cpu: 0, energyHarvested: 0, energyDelivered: 0};
 
@@ -212,6 +216,11 @@ export default function exportStats() {
 			energyDelivered: totals.energyDelivered + deliveredEnergy,
 		},
 		remotes,
+		...(remoteMining?.available !== undefined && {remoteMining: {
+			target: remoteMining.currentCount,
+			active: remoteMining.rooms.length,
+			available: remoteMining.available,
+		}}),
 		...(topCreep && {topCreep}),
 		fights: {
 			defense: remember(Memory.stats?.fights?.defense, defense),
