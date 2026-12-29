@@ -66,7 +66,7 @@ export default class RemoteMiningProcess extends Process {
 	 *   Maximum number of harvest rooms that might be used.
 	 */
 	adjustRemoteMiningCount(availableHarvestRoomCount: number) {
-		const memory = Memory.strategy.remoteHarvesting;
+		const memory: StrategyMemory['remoteHarvesting'] = Memory.strategy.remoteHarvesting;
 		memory.available = availableHarvestRoomCount;
 
 		if (Game.myRooms.length === 1 && Game.cpu.limit >= 20) {
@@ -79,7 +79,7 @@ export default class RemoteMiningProcess extends Process {
 		// Reduce count if we are over the available maximum.
 		const availableHarvestRoomCountWithBuffer = availableHarvestRoomCount + 3;
 		if (memory.currentCount > availableHarvestRoomCountWithBuffer) {
-			Game.notify('⚒ reduced remote mining count from ' + memory.currentCount + ' to ' + availableHarvestRoomCountWithBuffer + ' because that is the maximum number of available rooms.');
+			Game.notify(`⚒ reduced remote mining count from ${memory.currentCount} to ${availableHarvestRoomCountWithBuffer} because that is the maximum number of available rooms.`);
 			memory.currentCount = availableHarvestRoomCountWithBuffer;
 		}
 
@@ -93,7 +93,7 @@ export default class RemoteMiningProcess extends Process {
 		const count = memory.currentCount;
 		const roomCost = this.getRoomCpuCost();
 		// The room added last may not show in the average yet.
-		const addedRooms = Game.time - (memory.lastIncrease ?? -Infinity) < 2000 ? 2 : 1;
+		const addedRooms = Game.time - (memory.lastIncrease ?? Number.NEGATIVE_INFINITY) < 2000 ? 2 : 1;
 		let newCount = count;
 		if (count < availableHarvestRoomCount && bucket >= 9500 && cpu + (addedRooms * roomCost) <= 0.9 * Game.cpu.limit) {
 			newCount = count + 1;
