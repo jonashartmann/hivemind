@@ -8,8 +8,6 @@ import NavMesh from 'utils/nav-mesh';
 import settings from 'settings-manager';
 import utilities from 'utilities';
 import {encodePosition, decodePosition, serializePositionPath, deserializePositionPath} from 'utils/serialization';
-import {getCostMatrix} from 'utils/cost-matrix';
-import {getRoomIntel} from 'room-intel';
 import {handleMapArea} from 'utils/map';
 import type {GetPathOptions} from 'utilities';
 
@@ -22,8 +20,8 @@ declare global {
 		hasCachedPath: () => boolean;
 		clearCachedPath: () => void;
 		hasArrived: () => boolean;
-		followCachedPath: () => void;
-		getOntoCachedPath: () => boolean;
+		followCachedPath: (fromGoTo?: boolean) => void;
+		getOntoCachedPath: (fromGoTo?: boolean) => boolean;
 		manageBlockingCreeps: () => void;
 		incrementCachedPathPosition: () => void;
 		moveAroundObstacles: () => boolean;
@@ -31,6 +29,7 @@ declare global {
 		goTo: (target: RoomObject | RoomPosition, options?: GoToOptions) => boolean;
 		calculateGoToPath: (target: RoomPosition, options?: GoToOptions) => boolean;
 		calculatePath: (target: RoomPosition, options?: GoToOptions) => RoomPosition[];
+		chase: (target: RoomPosition, range: number) => boolean;
 		moveToRoom: (roomName: string, allowDanger?: boolean) => boolean;
 		calculateRoomPath: (roomName: string, allowDanger?: boolean) => string[] | null;
 		isInRoom: () => boolean;
@@ -48,8 +47,8 @@ declare global {
 		hasCachedPath: () => boolean;
 		clearCachedPath: () => void;
 		hasArrived: () => boolean;
-		followCachedPath: () => void;
-		getOntoCachedPath: () => boolean;
+		followCachedPath: (fromGoTo?: boolean) => void;
+		getOntoCachedPath: (fromGoTo?: boolean) => boolean;
 		manageBlockingCreeps: () => void;
 		incrementCachedPathPosition: () => void;
 		moveAroundObstacles: () => boolean;
@@ -72,6 +71,14 @@ declare global {
 		arrived?: boolean;
 		lastPositions?: Record<number, string>;
 		forceGoTo?: number;
+	}
+
+	// Path of a direct walk, see walkTo().
+	interface DirectWalk {
+		target: string;
+		path: RoomPosition[];
+		lastPos: RoomPosition;
+		stuck: number;
 	}
 
 	interface CreepMemory {
@@ -112,6 +119,7 @@ declare global {
 		// Delay before a stuck creep may search again after an expensive repath.
 		_repathDelay?: PathDelay;
 		_lastSearch?: PathSearch;
+		_walk?: DirectWalk;
 		_decodedCachedPath?: RoomPosition[];
 		_moveBlocked?: boolean;
 		_stuckDetection?: [RoomPosition, number];
@@ -136,6 +144,7 @@ declare global {
 		_routeFailures?: Map<string, PathDelay>;
 		_repathDelay?: PathDelay;
 		_lastSearch?: PathSearch;
+		_walk?: DirectWalk;
 		_decodedCachedPath?: RoomPosition[];
 		_moveBlocked?: boolean;
 		_stuckDetection?: [RoomPosition, number];
@@ -187,6 +196,33 @@ function rememberRouteSearch(target: string, found: boolean, failures = new Map<
 	else failures.set(target, nextDelay(failures.get(target)));
 
 	return failures;
+}
+
+/**
+ * Failed searches are expensive, so don't repeat them every tick.
+ *
+ * @return {number|undefined}
+ *   0 if the position may not be searched right now, a reduced `maxOps` while
+ *   backing off from another position, undefined for a normal search.
+ */
+function getSearchOps(creep: Creep | PowerCreep, targetPos: string): number | undefined {
+	const failure = creep.heapMemory._pathFailure;
+	if (!failure || Game.time >= failure.until) return undefined;
+
+	return failure.target === targetPos ? 0 : BACK_OFF_MAX_OPS;
+}
+
+/**
+ * Starts or ends the back-off depending on a search's result.
+ */
+function recordSearch(creep: Creep | PowerCreep, targetPos: string, failed: boolean) {
+	const failure = creep.heapMemory._pathFailure;
+	if (!failed) {
+		if (failure?.target === targetPos) delete creep.heapMemory._pathFailure;
+	}
+	else if (!failure || Game.time >= failure.until) {
+		creep.heapMemory._pathFailure = {target: targetPos, ...nextDelay(failure)};
+	}
 }
 
 /**
@@ -331,7 +367,8 @@ Creep.prototype.hasArrived = function (this: Creep | PowerCreep) {
  * Makes a creep follow it's cached path until the end.
  * @todo Sometimes we get stuck on a cicle of "getonit" and "Skip: 1".
  */
-Creep.prototype.followCachedPath = function (this: Creep | PowerCreep) {
+// eslint-disable-next-line complexity
+Creep.prototype.followCachedPath = function (this: Creep | PowerCreep, fromGoTo) {
 	drawCreepMovement(this);
 
 	container.get('TrafficManager').setMoving(this);
@@ -400,7 +437,7 @@ Creep.prototype.followCachedPath = function (this: Creep | PowerCreep) {
 		this.memory.cachedPath.position = this.memory.cachedPath.forceGoTo;
 		delete this.memory.cachedPath.forceGoTo;
 	}
-	else if (!this.memory.cachedPath.position && this.getOntoCachedPath()) return;
+	else if (!this.memory.cachedPath.position && this.getOntoCachedPath(fromGoTo)) return;
 
 	// Make sure we don't have a string on our hands...
 	this.memory.cachedPath.position = Number(this.memory.cachedPath.position);
@@ -435,7 +472,7 @@ Creep.prototype.followCachedPath = function (this: Creep | PowerCreep) {
  *   True if we're currently trying to move onto the path, false if we
  *   reached it.
  */
-Creep.prototype.getOntoCachedPath = function (this: Creep | PowerCreep) {
+Creep.prototype.getOntoCachedPath = function (this: Creep | PowerCreep, fromGoTo) {
 	const target = this.pos.findClosestByRange(this.getCachedPath(), {
 		filter: (pos: RoomPosition) => {
 			// Try to move to a position on the path that is in the current room.
@@ -451,7 +488,9 @@ Creep.prototype.getOntoCachedPath = function (this: Creep | PowerCreep) {
 	if (!target) {
 		// We're not in the correct room to move on this path. Kind of sucks, but try to get there using the default pathfinder anyway.
 		// @todo Actually, we might be in the right room, but there are creeps on all parts of the path.
-		getToPathRoom(this);
+		// goTo() walks to its real target instead, so don't search twice.
+		if (fromGoTo) this.heapMemory._moveBlocked = true;
+		else getToPathRoom(this);
 		return true;
 	}
 
@@ -530,11 +569,70 @@ function getToPathRoom(creep: Creep | PowerCreep): void {
 	}
 	else {
 		creep.say('Searching');
-		// @todo Use our pathfinder to get onto the cached path.
-		creep.moveTo(creep.getCachedPath()[0]);
+		if (!walkTo(creep, creep.getCachedPath()[0])) creep.say('no way!');
 	}
 
 	creep.heapMemory._moveBlocked = true;
+}
+
+/**
+ * Walks directly to a position. The path is kept, also across room borders, and
+ * only searched again for a new target, or if we left it or got stuck.
+ *
+ * @return {boolean}
+ *   False if there is no path, or we may not search for one right now.
+ */
+function walkTo(creep: Creep | PowerCreep, target: RoomPosition, options: GoToOptions = {}): boolean {
+	const targetPos = encodePosition(target);
+	let walk: DirectWalk = creep.heapMemory._walk;
+	let index: number = walk?.target === targetPos ? walk.path.findIndex(pos => pos.isEqualTo(creep.pos)) : -1;
+	// The end of a partial path is not worth staying on.
+	const isOnPath = index >= 0 && (index < walk.path.length - 1 || creep.pos.getRangeTo(target) <= (options.range || 0));
+	if (isOnPath) countStuckTicks(creep, walk);
+
+	const isStuck = isOnPath && walk.stuck >= 3 && !(Game.time < creep.heapMemory._repathDelay?.until);
+	if (!isOnPath || isStuck) {
+		const path = creep.calculatePath(target, {...options, avoidNearbyCreeps: isStuck});
+		const search = creep.heapMemory._lastSearch;
+		if (path && !(isStuck && search.incomplete)) {
+			if (isStuck && search.ops >= EXPENSIVE_REPATH_OPS) creep.heapMemory._repathDelay = nextDelay(creep.heapMemory._repathDelay);
+			walk = {target: targetPos, path: [creep.pos, ...path], lastPos: creep.pos, stuck: 0};
+			creep.heapMemory._walk = walk;
+			index = 0;
+		}
+		else if (isOnPath) {
+			// A failed repath keeps the old path.
+			walk.stuck = 0;
+		}
+		else {
+			return false;
+		}
+	}
+
+	const next = walk.path[index + 1];
+	// On an exit tile, standing still takes us into the next room.
+	if (next && next.roomName === creep.pos.roomName) moveOneStep(creep, next);
+
+	return true;
+}
+
+function countStuckTicks(creep: Creep | PowerCreep, walk: DirectWalk) {
+	if (!walk.lastPos.isEqualTo(creep.pos)) walk.stuck = 0;
+	else if (!('fatigue' in creep) || !creep.fatigue) walk.stuck++;
+	walk.lastPos = creep.pos;
+}
+
+/**
+ * Moves to an adjacent position and asks creeps in the way to make room.
+ */
+function moveOneStep(creep: Creep | PowerCreep, position: RoomPosition) {
+	creep.move(creep.pos.getDirectionTo(position));
+
+	const otherCreep = position.lookFor(LOOK_CREEPS)[0];
+	if (otherCreep) container.get('TrafficManager').setBlockingCreep(creep, otherCreep);
+
+	const powerCreep = position.lookFor(LOOK_POWER_CREEPS)[0];
+	if (powerCreep) container.get('TrafficManager').setBlockingCreep(creep, powerCreep);
 }
 
 function updateStuckDetection(creep: Creep | PowerCreep) {
@@ -841,49 +939,14 @@ Creep.prototype.goTo = function (this: Creep | PowerCreep, target: RoomObject | 
 		if (failure?.target === targetPos && Game.time < failure.until && this.pos.getRangeTo(target) > range) return false;
 	}
 	else {
-		this.followCachedPath();
+		this.followCachedPath(true);
 
 		if (this.heapMemory._moveBlocked) {
 			// Seems like we can't move on the target space for some reason right now.
-			// This should be rare, so we use the default pathfinder to get us the rest of the way there.
+			// This should be rare, so we walk directly to the target for the rest of the way.
 			// @todo Fix
 			if (this.pos.getRangeTo(target) > range) {
-				const result = this.moveTo(target, {
-					plainCost: 2,
-					swampCost: 10,
-					maxOps: 10_000, // The default 2000 can be too little even at a distance of only 2 rooms.
-					range,
-					maxRooms: options.maxRooms,
-					costCallback: roomName => {
-						// If a room is considered inaccessible, don't look for paths through it.
-						if (!options.allowDanger && hivemind.segmentMemory.isReady() && getRoomIntel(roomName).isOwned()) {
-							return null;
-						}
-
-						const pfOptions = {
-							singleRoom: false,
-							isQuad: false,
-							allowDanger: options.allowDanger,
-						};
-
-						// Work with roads and structures in a room.
-						const costs = getCostMatrix(roomName, pfOptions);
-
-						// Also try not to drive through bays.
-						if (Game.rooms[roomName]?.roomPlanner) {
-							_.each(Game.rooms[roomName].roomPlanner.getLocations('bay_center'), pos => {
-								if (costs.get(pos.x, pos.y) <= 20) {
-									costs.set(pos.x, pos.y, 20);
-								}
-							});
-						}
-
-						// @todo Try not to drive too close to sources / minerals / controllers.
-
-						return costs;
-					},
-				});
-				if (result === ERR_NO_PATH) return false;
+				if (!walkTo(this, target, options)) return false;
 			}
 			else if (this.pos.roomName === target.roomName) {
 				return false;
@@ -944,15 +1007,10 @@ Creep.prototype.calculatePath = function (this: Creep | PowerCreep, target: Room
 	// Always allow pathfinding in current room.
 	pfOptions.whiteListRooms = [this.pos.roomName];
 
-	// Failed searches are expensive, so don't repeat them every tick.
 	const targetPos = encodePosition(target);
-	const failure = this.heapMemory._pathFailure;
-	const isBackingOff = failure && Game.time < failure.until;
-	if (isBackingOff) {
-		if (failure.target === targetPos) return null;
-
-		pfOptions.maxOps = BACK_OFF_MAX_OPS;
-	}
+	const maxOps = getSearchOps(this, targetPos);
+	if (maxOps === 0) return null;
+	if (maxOps) pfOptions.maxOps = maxOps;
 
 	// Calculate a path to take.
 	const result = utilities.getPath(this.pos, {
@@ -963,15 +1021,46 @@ Creep.prototype.calculatePath = function (this: Creep | PowerCreep, target: Room
 	if (!result) return null;
 
 	this.heapMemory._lastSearch = {time: Game.time, target: targetPos, ops: result.ops, incomplete: result.incomplete};
-	if (!result.incomplete) {
-		if (failure?.target === targetPos) delete this.heapMemory._pathFailure;
-		return result.path;
-	}
+	recordSearch(this, targetPos, result.incomplete);
+	if (!result.incomplete) return result.path;
 
-	if (!isBackingOff) this.heapMemory._pathFailure = {target: targetPos, ...nextDelay(failure)};
 	hivemind.log('creeps', this.room.name).error('No path from', this.pos, 'to', target, 'found!', result.ops, 'ops,', this.heapMemory._pathFailure.count, 'failures');
 
 	return result.path.length > 0 ? result.path : null;
+};
+
+/**
+ * Moves one step towards a target in this room, around live obstacles. Unlike
+ * calculatePath(), no cached cost matrix is used, so destroyed walls don't block.
+ *
+ * @param {RoomPosition} target
+ *   The position to move towards.
+ * @param {number} range
+ *   How close to get, as for moveTo().
+ *
+ * @return {boolean}
+ *   Whether the target can be reached.
+ */
+Creep.prototype.chase = function (this: Creep, target: RoomPosition, range: number): boolean {
+	const targetPos = encodePosition(target);
+	const maxOps = getSearchOps(this, targetPos);
+	if (maxOps === 0) return false;
+	// Like moveTo(), don't waste a search while we can't move anyway.
+	if (this.fatigue) return true;
+
+	const path = this.pos.findPathTo(target, {
+		ignoreDestructibleStructures: false,
+		maxRooms: 1,
+		range,
+		...(maxOps && {maxOps}),
+	});
+	const last = path[path.length - 1];
+	const end = last ? new RoomPosition(last.x, last.y, this.pos.roomName) : this.pos;
+	const isReachable = end.getRangeTo(target) <= Math.max(1, range);
+	recordSearch(this, targetPos, !isReachable);
+	if (path.length > 0) this.move(path[0].direction);
+
+	return isReachable;
 };
 
 /**
