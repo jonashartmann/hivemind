@@ -222,7 +222,7 @@ test('the small harvester recycles once the bigger one is spawned and near the s
 	const pos = range => ({getRangeTo: () => range});
 	const small = harvesterCreep(2, {room, memory: {fixedSource: source.id}, pos: pos(1)});
 	const check = (workParts, extra) => {
-		source.harvesters = [small, harvesterCreep(workParts, {id: 'other', room, memory: small.memory, pos: pos(3), ...extra})];
+		source.harvesters = [small, harvesterCreep(workParts, {id: 'other', ticksToLive: 1400, room, memory: small.memory, pos: pos(3), ...extra})];
 		return source.harvesters.map(creep => role.isReplaced(creep));
 	};
 
@@ -232,6 +232,8 @@ test('the small harvester recycles once the bigger one is spawned and near the s
 	assert.deepEqual(check(5, {pos: pos(4)}), [false, false]);
 	assert.deepEqual(check(2), [false, false]);
 	assert.deepEqual(check(3), [false, false]);
+	// A newly spawned small successor stays next to the big one that is dying.
+	assert.deepEqual(check(5, {ticksToLive: 50}), [false, false]);
 
 	room.controller.level = 3;
 	assert.deepEqual(check(5), [false, false]);

@@ -76,8 +76,8 @@ export default class HarvesterRole extends Role {
 	}
 
 	/**
-	 * Checks whether a much bigger harvester has arrived to take over this one's
-	 * source.
+	 * Checks whether a much bigger, younger harvester has arrived to take over
+	 * this one's source.
 	 *
 	 * @param {HarvesterCreep} creep
 	 *   The creep to check.
@@ -91,6 +91,8 @@ export default class HarvesterRole extends Role {
 
 		return _.some(source?.harvesters, other => other.id !== creep.id
 			&& !other.spawning
+			// A small successor of a dying harvester must not give way to it.
+			&& other.ticksToLive > creep.ticksToLive
 			&& other.pos.getRangeTo(source) <= 3
 			&& other.getActiveBodyparts(WORK) >= 2 * workParts);
 	}
