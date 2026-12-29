@@ -4,6 +4,7 @@
  */
 
 import cache from 'utils/cache';
+import container from 'utils/container';
 import {getTopCreepCpu} from 'utils/creep-cpu';
 
 declare global {
@@ -21,6 +22,7 @@ declare global {
 			rcl: number; progress: number; progressTotal: number; energyAvailable: number; energyCapacity: number; storedEnergy: number;
 			towers: number; towerEnergyMin: number;
 			safeMode: number; safeModeCooldown: number; safeModeAvailable: number;
+			spawnWait: number;
 			rampartsSealed?: number; rampartHitsMin?: number;
 		}>;
 		processes: Record<string, number>;
@@ -139,6 +141,7 @@ export default function exportStats() {
 			safeMode: room.controller.safeMode ?? 0,
 			safeModeCooldown: room.controller.safeModeCooldown ?? 0,
 			safeModeAvailable: room.controller.safeModeAvailable,
+			spawnWait: container.get('SpawnManager').getSpawnWaitTicks(room),
 			...ramparts,
 		};
 	}

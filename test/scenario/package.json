@@ -6,7 +6,7 @@
     "node": ">=22.9"
   },
   "scripts": {
-    "test": "node run.js && node boosted-attack.js && node boosted-attack.js weak && node boosted-attack.js cooldown && node raid.js",
+    "test": "node movement.js && node run.js && node boosted-attack.js && node boosted-attack.js weak && node boosted-attack.js cooldown && node raid.js && node spawn-recovery.js",
     "raid": "node raid.js && node raid.js towers && node raid.js safe-mode"
   },
   "dependencies": {
