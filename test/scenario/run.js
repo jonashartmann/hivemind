@@ -34,13 +34,17 @@ const getFreePort = () => new Promise(resolve => {
 		});
 		await server.start();
 		let topCreep = {cpu: 0}; // highest CPU one creep used over 100 ticks; report only, times vary between runs
+		let stuckTicksMax = 0;
 		for (let i = 0; i < TICKS; i++) {
 			await server.tick();
 			cpu.push(await bot.lastUsedCpu);
 			if (i % 10 === 9) {
 				const {stats} = JSON.parse(await bot.memory);
 				maxSpawnWait = Math.max(maxSpawnWait, stats?.rooms?.[ROOM]?.spawnWait || 0);
-				if (stats?.topCreep?.cpu > topCreep.cpu && (i + 1) % 50 === 0) topCreep = stats.topCreep;
+				if ((i + 1) % 50 === 0) {
+					if (stats?.topCreep?.cpu > topCreep.cpu) topCreep = stats.topCreep;
+					stuckTicksMax = Math.max(stuckTicksMax, ...Object.values(stats?.stuckCreeps ?? {}).map(room => room.stuckTicksMax));
+				}
 			}
 		}
 
@@ -55,7 +59,7 @@ const getFreePort = () => new Promise(resolve => {
 		const {stats} = JSON.parse(await bot.memory);
 		const energyIncome = (stats?.totals?.energyHarvested ?? 0) + (stats?.totals?.energyDelivered ?? 0);
 		const energyPerCpu = Number((energyIncome / (stats?.totals?.cpu || 1)).toFixed(2));
-		const result = {ticks: TICKS, rcl: controller.level, progress: controller.progress, creeps, avgCpu: Number(avgCpu.toFixed(2)), maxCpu: Math.max(...cpu.map(c => c || 0)), bucket, errors: errors.length, engineErrors: engineErrors.length, maxCreepCpu100: Number(topCreep.cpu.toFixed(2)), maxCreepCpuRole: topCreep.role, maxSpawnWait, energyIncome, energyPerCpu};
+		const result = {ticks: TICKS, rcl: controller.level, progress: controller.progress, creeps, avgCpu: Number(avgCpu.toFixed(2)), maxCpu: Math.max(...cpu.map(c => c || 0)), bucket, errors: errors.length, engineErrors: engineErrors.length, maxCreepCpu100: Number(topCreep.cpu.toFixed(2)), maxCreepCpuRole: topCreep.role, maxSpawnWait, stuckTicksMax, energyIncome, energyPerCpu};
 		console.log(JSON.stringify(result));
 		// Gate line for CI tooling: a PR fails if it is worse than master by more than this.
 		// avgCpu is report only: it is wall time, and the same code takes twice as long when the machine is busy.

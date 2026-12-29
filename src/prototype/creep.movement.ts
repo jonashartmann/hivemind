@@ -916,6 +916,7 @@ Creep.prototype.goTo = function (this: Creep | PowerCreep, target: RoomObject | 
 	}
 
 	const range = options.range || 0;
+	this._movementGoal = {pos: target, range};
 	const targetPos = encodePosition(target);
 	const hasPathToTarget = this.memory.go.target === targetPos && this.hasCachedPath();
 	const needsRepath = (this.heapMemory._stuckDetection?.[1] || 0) >= 2

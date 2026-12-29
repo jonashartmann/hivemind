@@ -2,6 +2,7 @@ import hivemind from 'hivemind';
 import Role from 'role/role';
 import {getThrottleOffset, throttle} from 'utils/throttle';
 import {timeCall} from 'utils/cpu';
+import {trackProgress} from 'utils/creep-progress';
 import {recordCreepCpu} from 'utils/creep-cpu';
 
 declare global {
@@ -153,6 +154,8 @@ export default class CreepManager {
 				this.roles[roleId].run(creep);
 			}
 		});
+
+		trackProgress(creep);
 
 		if (totalTime >= 5) {
 			const search = creep.heapMemory._lastSearch;

@@ -5,6 +5,7 @@
 
 import cache from 'utils/cache';
 import container from 'utils/container';
+import {getStuckCreeps} from 'utils/creep-progress';
 import {getTopCreepCpu} from 'utils/creep-cpu';
 
 declare global {
@@ -27,6 +28,8 @@ declare global {
 			cpu?: number;
 		}>;
 		processes: Record<string, number>;
+		// Creeps without progress for 50 ticks or more, by the room they are in.
+		stuckCreeps: Record<string, {stuck: number; stuckTicksMax: number; idle: number}>;
 		// Smoothed CPU per creep role, 0 for roles without creeps.
 		creepCpu: Record<string, number>;
 		// Counters that only go up.
@@ -209,6 +212,7 @@ export default function exportStats() {
 		creeps,
 		rooms,
 		processes,
+		stuckCreeps: getStuckCreeps(),
 		creepCpu,
 		totals: {
 			cpu: totals.cpu + used,

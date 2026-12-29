@@ -240,6 +240,7 @@ function exporter() {
 		'utils/cache': {default: {}},
 		'utils/container': {default: {get: () => ({getSpawnWaitTicks: () => 0})}},
 		'utils/creep-cpu': {getTopCreepCpu: () => null},
+		'utils/creep-progress': {getStuckCreeps: () => ({})},
 	});
 	const run = () => {
 		module.default();
