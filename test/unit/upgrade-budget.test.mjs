@@ -27,6 +27,7 @@ const stubs = {
 	'room-defense': {ENEMY_STRENGTH_NONE: 0, ENEMY_STRENGTH_NORMAL: 2},
 	'role/role': {default: class {}},
 	'role/transporter': {default: class {}},
+	'utils/cache': {default: {inObject: (object, key, maxAge, callback) => callback()}},
 	'spawn-role/spawn-role': {default: class {
 		cacheEmptySpawnOptionsFor(room, ttl, callback) {
 			return callback();
@@ -48,9 +49,10 @@ function load(path) {
 
 stubs['utils/upgrade-budget'] = load('utils/upgrade-budget');
 stubs['creep/body-builder'] = load('creep/body-builder');
-const {sampleUpgradeSurplus, getWantedUpgradeParts} = stubs['utils/upgrade-budget'];
+const {sampleUpgradeSurplus, getWantedUpgradeParts, mayUpgrade} = stubs['utils/upgrade-budget'];
 const UpgraderSpawnRole = load('spawn-role/upgrader').default;
 const BuilderRole = load('role/builder').default;
+const UpgraderRole = load('role/upgrader').default;
 
 const RESERVES = {4: 20_000, 5: 20_000, 6: 35_000, 7: 75_000};
 
@@ -193,4 +195,95 @@ test('RCL 8, RCL 3 and funnelled-to rooms keep their rules', () => {
 	assert.equal(role.getUpgraderAmount(funnelled()), 2);
 	assert.deepEqual(role.getSpawnOptions(funnelled()), [{priority: 3, weight: 1}]);
 	funnelTarget = null;
+});
+
+// Counts the ticks out of 100 in which upgraders may upgrade.
+function upgradingTicks(setup, adjust) {
+	const room = makeRoom(setup);
+	adjust?.(room);
+	let ticks = 0;
+	for (Game.time = 1000; Game.time < 1100; Game.time++) {
+		if (mayUpgrade(room)) ticks++;
+	}
+
+	return ticks;
+}
+
+test('upgraders pause part of the time below the reserve', () => {
+	for (const level of [4, 5, 6, 7]) {
+		// Half the surplus is wanted halfway to the reserve.
+		const stored = (RESERVES[level] + 5000) / 2;
+		const upgraders = [creep(20)];
+		const below = {level, stored, surplus: 10, upgraders};
+
+		assert.equal(upgradingTicks({level, surplus: 0, upgraders}), 100);
+		assert.equal(upgradingTicks({level, stored: RESERVES[level] + 1000, surplus: 0, upgraders}), 100);
+		assert.equal(upgradingTicks(below), 25);
+		assert.equal(upgradingTicks({...below, upgraders: [creep(5), creep(5), creep(5), creep(5)]}), 25);
+		assert.equal(upgradingTicks({...below, surplus: 0}), 0);
+		assert.equal(upgradingTicks({...below, surplus: 40}), 100);
+		assert.equal(upgradingTicks({...below, surplus: 0, ticksToDowngrade: (CONTROLLER_DOWNGRADE[level] / 2) - 1}), 100);
+		assert.equal(upgradingTicks({...below, surplus: 0}, room => {
+			room.controller.progress = room.controller.progressTotal + 1;
+		}), 100);
+	}
+});
+
+test('rooms without an upgrade budget never pause', () => {
+	const setup = {stored: 1000, surplus: 0, upgraders: [creep(20)]};
+	assert.equal(upgradingTicks({...setup, level: 3}), 100);
+	assert.equal(upgradingTicks({...setup, level: 8}), 100);
+
+	funnelTarget = 'W1N1';
+	assert.equal(upgradingTicks({...setup, level: 6}, room => {
+		room.terminal = {};
+	}), 100);
+	funnelTarget = null;
+});
+
+test('a paused upgrader moves into range but does not upgrade', () => {
+	const run = setup => {
+		const room = makeRoom({surplus: 0, upgraders: [creep(20)], ...setup});
+		room.memory.signed = 'A swarm is a sentient beast';
+		const calls = [];
+		new UpgraderRole().performUpgrade(creep(20, {
+			room,
+			pos: {getRangeTo: () => 3},
+			whenInRange(range, target, callback) {
+				calls.push(`range ${range}`);
+				callback();
+			},
+			upgradeController: () => calls.push('upgrade'),
+		}), false);
+
+		return calls;
+	};
+
+	assert.deepEqual(run({stored: 10_000}), ['range 3']);
+	assert.deepEqual(run({}), ['range 3', 'upgrade']);
+});
+
+test('upgraders that do not die leave the reserve mostly intact', () => {
+	let stored = 30_000;
+	let lowest = stored;
+	Game.time = 1000;
+	const room = makeRoom({upgraders: [creep(22)]});
+	room.getEffectiveAvailableEnergy = () => stored;
+	room.memory.upgradeBudget = {time: Game.time, level: 4, energy: stored, progress: 0, surplus: 27};
+
+	for (let i = 0; i < 6000; i++) {
+		Game.time++;
+		sampleUpgradeSurplus(room);
+		stored += 10;
+		if (mayUpgrade(room)) {
+			const energy = Math.min(22, stored);
+			stored -= energy;
+			room.controller.progress += energy;
+		}
+
+		lowest = Math.min(lowest, stored);
+	}
+
+	assert.ok(lowest >= 15_000, `lowest ${lowest}`);
+	assert.ok(stored >= 18_000 && stored <= 21_000, `ended at ${stored}`);
 });
