@@ -59,12 +59,13 @@ function run(creep, ticks, tick = () => {}) {
 		delete creep._hasMoveIntent;
 		tick(creep, i);
 		trackProgress(creep);
+		Game.time++;
 	}
 
 	return creep.heapMemory.progress;
 }
 
-globalThis.Game = {getObjectById: () => null, creeps: {}};
+globalThis.Game = {time: 1, getObjectById: () => null, creeps: {}};
 
 const goTo = (x, range = 0) => creep => {
 	creep._movementGoal = {pos: pos(x), range};
@@ -90,11 +91,17 @@ test('a long stuck creep that steps aside keeps its count until progress', () =>
 	assert.equal(run(creep, 100, goTo(20)).stuck, 150);
 
 	creep.used = 10;
-	assert.equal(run(creep, 1, goTo(20)).stuck, 0);
+	assert.equal(run(creep, 5, goTo(20)).stuck, 0);
 
 	run(creep, 60, goTo(20));
 	creep.pos = pos(20);
-	assert.equal(run(creep, 1).stuck, 0);
+	assert.equal(run(creep, 5).stuck, 0);
+});
+
+test('creeps are only looked at every 5th tick', () => {
+	const creep = makeCreep({order: {type: 'build'}});
+	assert.equal(run(creep, 5).stuck, 5);
+	assert.equal(run(creep, 1).stuck, 10);
 });
 
 test('walking to a far target does not add stuck ticks', () => {
@@ -106,7 +113,7 @@ test('walking to a far target does not add stuck ticks', () => {
 	}
 
 	creep.pos = pos(110);
-	assert.equal(run(creep, 1).stuck, 0);
+	assert.equal(run(creep, 5).stuck, 0);
 });
 
 test('the creep manager tracks creeps whose role ran, and no throttled ones', () => {
@@ -136,7 +143,7 @@ test('the creep manager tracks creeps whose role ran, and no throttled ones', ()
 
 	throttled = false;
 	manager.runCreepLogic(creep);
-	assert.equal(creep.heapMemory.progress.stuck, 1);
+	assert.equal(creep.heapMemory.progress.stuck, 5);
 });
 
 test('working, moving, untracked and waiting creeps are not stuck', () => {
@@ -148,7 +155,7 @@ test('working, moving, untracked and waiting creeps are not stuck', () => {
 	assert.equal(run(makeCreep(), 100, (creep, i) => {
 		creep.pos = pos(10 + (i % 2));
 		goTo(40)(creep);
-	}).stuck <= 1, true);
+	}).stuck, 0);
 
 	assert.equal(run(makeCreep({role: 'harvester', order: {type: 'build'}}), 100), undefined);
 
@@ -179,7 +186,7 @@ test('stuck creeps are logged at 150 and 650 ticks', () => {
 	const creep = makeCreep({order: {type: 'build', target: 'site1'}}, {used: 20});
 	creep.store.energy = 20;
 
-	run(creep, 149);
+	run(creep, 145);
 	assert.equal(lines.length, 0);
 	run(creep, 500);
 	assert.equal(lines.length, 1);

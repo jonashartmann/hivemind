@@ -16,10 +16,12 @@ declare global {
 	}
 
 	interface CreepHeapMemory {
-		progress?: {pos: RoomPosition; used: number; stuck: number; idle: number; goal?: Goal};
+		progress?: {time: number; pos: RoomPosition; used: number; stuck: number; idle: number; goal?: Goal};
 	}
 }
 
+// Creeps are only looked at this often, to save CPU. Whatever happens in between goes unseen.
+const SAMPLE_INTERVAL = 5;
 const STUCK_TICKS = 50;
 const IDLE_TICKS = 50;
 const FIRST_LOG = 150;
@@ -95,7 +97,7 @@ function logStuck(creep: Creep, ticks: number, order: any, goal?: Goal) {
 }
 
 /**
- * Updates a creep's progress counters. Call once per tick after its role ran.
+ * Updates a creep's progress counters every few ticks. Call once per tick after its role ran.
  *
  * @param {Creep} creep
  *   The creep to check.
@@ -103,13 +105,16 @@ function logStuck(creep: Creep, ticks: number, order: any, goal?: Goal) {
 export function trackProgress(creep: Creep) {
 	if (creep instanceof PowerCreep) return;
 
+	const previous = creep.heapMemory.progress;
+	if (previous && Game.time - previous.time < SAMPLE_INTERVAL) return;
+
 	if (UNTRACKED_ROLES.has(creep.memory.role)) {
 		delete creep.heapMemory.progress;
 		return;
 	}
 
 	const used = creep.store.getUsedCapacity();
-	if (!creep.heapMemory.progress) creep.heapMemory.progress = {pos: creep.pos, used, stuck: 0, idle: 0};
+	if (!creep.heapMemory.progress) creep.heapMemory.progress = {time: Game.time, pos: creep.pos, used, stuck: 0, idle: 0};
 	const state = creep.heapMemory.progress;
 
 	const goal = getGoal(creep);
@@ -127,14 +132,15 @@ export function trackProgress(creep: Creep) {
 		state.idle = 0;
 	}
 	else if (order || goal) {
-		state.stuck++;
+		state.stuck += SAMPLE_INTERVAL;
 		state.idle = 0;
 	}
 	else {
-		state.idle++;
+		state.idle += SAMPLE_INTERVAL;
 		if (state.idle >= IDLE_TICKS) state.stuck = 0;
 	}
 
+	state.time = Game.time;
 	state.pos = creep.pos;
 	state.used = used;
 	if (goal) state.goal = goal;
