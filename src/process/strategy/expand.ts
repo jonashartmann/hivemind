@@ -163,12 +163,12 @@ export default class ExpandProcess extends Process {
 	getRoomCpuUsage(): Record<string, number> {
 		const usage: Record<string, number> = {};
 		for (const room of Game.myRooms) {
-			usage[room.name] = Game.operationsByType.room[`room:${room.name}`]?.getStat('cpu') ?? 0;
+			usage[room.name] = Game.operationsByType.room[`room:${String(room.name)}`]?.getStat('cpu') ?? 0;
 		}
 
 		for (const operation of Object.values(Game.operationsByType.mining)) {
 			const locations = operation.getMiningLocationsByRoom();
-			const sourceCount = Object.values(locations).reduce((total, sources) => total + sources.length, 0);
+			const sourceCount = Object.values(locations).flat().length;
 			for (const roomName in locations) {
 				if (roomName in usage) usage[roomName] += operation.getStat('cpu') * locations[roomName].length / sourceCount;
 			}
@@ -194,8 +194,11 @@ export default class ExpandProcess extends Process {
 		if (developedCosts.length === 0) return null;
 
 		const roomCost = Math.max(...developedCosts);
-		const growth = rooms.filter(room => !isDeveloped(room))
-			.reduce((total, room) => total + Math.max(0, roomCost - usage[room.name]), 0);
+		let growth = 0;
+		for (const room of rooms) {
+			if (!isDeveloped(room)) growth += Math.max(0, roomCost - usage[room.name]);
+		}
+
 		const average = Math.max(stats.getStat('cpu_total', 1000), stats.getStat('cpu_total', 10_000))
 			- (usage[abandonedRoom] ?? 0);
 
@@ -687,7 +690,8 @@ export default class ExpandProcess extends Process {
 		// Don't give up a room for an expansion we couldn't afford afterwards.
 		if (!hasTooManyRooms) {
 			if (!hivemind.segmentMemory.isReady()) return;
-			if (this.getCpuBudget(roomName)?.allowed === false) return;
+			const budget = this.getCpuBudget(roomName);
+			if (budget && !budget.allowed) return;
 		}
 
 		Game.rooms[roomName].setEvacuating(true);
