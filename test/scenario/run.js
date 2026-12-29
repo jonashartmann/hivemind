@@ -21,6 +21,7 @@ const getFreePort = () => new Promise(resolve => {
 	const server = new ScreepsServer({port: await getFreePort()});
 	const errors = [];
 	const cpu = [];
+	let maxSpawnWait = 0;
 	let exitCode = 1;
 	try {
 		await server.world.stubWorld();
@@ -37,10 +38,13 @@ const getFreePort = () => new Promise(resolve => {
 		for (let i = 0; i < TICKS; i++) {
 			await server.tick();
 			cpu.push(await bot.lastUsedCpu);
-			if ((i + 1) % 50 === 0) {
+			if (i % 10 === 9) {
 				const {stats} = JSON.parse(await bot.memory);
-				if (stats?.topCreep?.cpu > topCreep.cpu) topCreep = stats.topCreep;
-				stuckTicksMax = Math.max(stuckTicksMax, ...Object.values(stats?.stuckCreeps ?? {}).map(room => room.stuckTicksMax));
+				maxSpawnWait = Math.max(maxSpawnWait, stats?.rooms?.[ROOM]?.spawnWait || 0);
+				if ((i + 1) % 50 === 0) {
+					if (stats?.topCreep?.cpu > topCreep.cpu) topCreep = stats.topCreep;
+					stuckTicksMax = Math.max(stuckTicksMax, ...Object.values(stats?.stuckCreeps ?? {}).map(room => room.stuckTicksMax));
+				}
 			}
 		}
 
@@ -52,11 +56,11 @@ const getFreePort = () => new Promise(resolve => {
 		// Engine errors land in the processor log, not the bot console (e.g. version mismatches drop all intents).
 		const procLog = path.join(__dirname, 'server/logs/engine_processor.log');
 		const engineErrors = fs.existsSync(procLog) ? fs.readFileSync(procLog, 'utf8').split('\n').filter(l => l.startsWith('Error processing')) : [];
-		const result = {ticks: TICKS, rcl: controller.level, progress: controller.progress, creeps, avgCpu: Number(avgCpu.toFixed(2)), maxCpu: Math.max(...cpu.map(c => c || 0)), bucket, errors: errors.length, engineErrors: engineErrors.length, maxCreepCpu100: Number(topCreep.cpu.toFixed(2)), maxCreepCpuRole: topCreep.role, stuckTicksMax};
+		const result = {ticks: TICKS, rcl: controller.level, progress: controller.progress, creeps, avgCpu: Number(avgCpu.toFixed(2)), maxCpu: Math.max(...cpu.map(c => c || 0)), bucket, errors: errors.length, engineErrors: engineErrors.length, maxCreepCpu100: Number(topCreep.cpu.toFixed(2)), maxCreepCpuRole: topCreep.role, maxSpawnWait, stuckTicksMax};
 		console.log(JSON.stringify(result));
 		// Gate line for CI tooling: a PR fails if it is worse than master by more than this.
-		// ponytail: same-code runs differ by up to ~17% avgCpu, hence 25% and creeps -2; average several runs if it must be tighter.
-		console.log(JSON.stringify({gate: {metrics: {avgCpu: result.avgCpu, creeps, rcl: result.rcl}, higherIsBetter: ['creeps', 'rcl'], tolerance: {avgCpu: '25%', creeps: 2, rcl: 0}}}));
+		// avgCpu is report only: it is wall time, and the same code takes twice as long when the machine is busy.
+		console.log(JSON.stringify({gate: {metrics: {creeps, rcl: result.rcl}, higherIsBetter: ['creeps', 'rcl'], tolerance: {creeps: 2, rcl: 0}}}));
 		const {stats} = JSON.parse(await bot.memory);
 		if (process.env.VERBOSE) console.log('[stats]', JSON.stringify(stats));
 

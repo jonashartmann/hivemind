@@ -272,6 +272,17 @@ export default class SpawnManager {
 	}
 
 	/**
+	 * Ticks a room has been waiting to spawn, 0 if it is not waiting or has no
+	 * working spawn. Unlike getSpawnWait(), this never starts a wait.
+	 */
+	getSpawnWaitTicks(room: Room): number {
+		const wait = this.spawnWaits.get(room.name);
+		if (!wait || !room.myStructuresByType[STRUCTURE_SPAWN]?.some(spawn => spawn.isOperational())) return 0;
+
+		return Game.time - wait.since;
+	}
+
+	/**
 	 * Regularly logs which spawn option a room has been waiting for.
 	 *
 	 * @param {Room} room
