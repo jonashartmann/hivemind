@@ -49,7 +49,7 @@ export default class HarvesterRole extends Role {
 	 *   The creep to run logic for.
 	 */
 	run(creep: HarvesterCreep) {
-		if (creep.heapMemory.suicideSpawn) {
+		if (creep.heapMemory.suicideSpawn || this.isReplaced(creep)) {
 			this.performRecycle(creep);
 			return;
 		}
@@ -73,6 +73,26 @@ export default class HarvesterRole extends Role {
 		}
 
 		this.performHarvesterDeliver(creep);
+	}
+
+	/**
+	 * Checks whether a much bigger harvester has arrived to take over this one's
+	 * source.
+	 *
+	 * @param {HarvesterCreep} creep
+	 *   The creep to check.
+	 */
+	isReplaced(creep: HarvesterCreep): boolean {
+		// Below RCL 4, a source is shared by multiple small harvesters.
+		if (!creep.memory.fixedSource || creep.room.controller.level < 4) return false;
+
+		const source = Game.getObjectById(creep.memory.fixedSource);
+		const workParts = creep.getActiveBodyparts(WORK);
+
+		return _.some(source?.harvesters, other => other.id !== creep.id
+			&& !other.spawning
+			&& other.pos.getRangeTo(source) <= 3
+			&& other.getActiveBodyparts(WORK) >= 2 * workParts);
 	}
 
 	hasFinishedDelivering(creep: HarvesterCreep) {
