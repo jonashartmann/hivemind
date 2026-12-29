@@ -256,6 +256,13 @@ test('creepCpu contains roles only, and 0 for roles that stopped running', () =>
 	assert.equal(stats.rooms.W1N1.cpu, 3);
 });
 
+test('remoteMining is missing without the strategy memory', () => {
+	const {run} = exporter();
+	assert.equal('remoteMining' in run(), false);
+	Memory.strategy = {remoteHarvesting: {currentCount: 6, rooms: ['W1N2', 'W1N3'], available: 4}};
+	assert.deepEqual(run().remoteMining, {target: 6, active: 2, available: 4});
+});
+
 test('energyHarvested goes up when a source goes down', () => {
 	const {source, run} = exporter();
 	source.energy = 2000;
