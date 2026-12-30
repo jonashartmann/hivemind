@@ -52,3 +52,5 @@ Read this instead of searching for where things live.
 - `test/scenario/movement.js`: basic creep movement (around walls, past a blocking creep, to another room,
   unreachable target). About a minute. It and `run.js` run on every code change; attack and raid scenarios
   only when their area changes (`scripts/select-scenarios.mjs`). CI and releases run all of them.
+- `test/scenario/stuck.js`: two creeps whose target is walled in behind a standing creep have to do something
+  else within 100 ticks (the rescue in `utils/creep-progress.ts`).

@@ -40,6 +40,13 @@ test('an area adds its scenarios to the base', () => {
 	const recovery = 'node spawn-recovery.js';
 	for (const file of ['src/spawn-manager.ts', 'src/role/transporter.ts', 'src/dispatcher/resource-source/drop.ts']) assert.ok(select(file).includes(recovery), file);
 	assert.ok(!select('src/prototype/creep.movement.ts').includes(recovery));
+
+	const stuck = 'node stuck.js';
+	for (const file of ['utils/creep-progress', 'utils/avoided-targets', 'creep/traffic-manager', 'prototype/creep.movement', 'creep-manager', 'dispatcher/dispatcher', 'role/builder.remote', 'role/transporter']) {
+		assert.ok(select(`src/${file}.ts`).includes(stuck), file);
+	}
+
+	assert.ok(!select('src/room-defense.ts').includes(stuck));
 });
 
 test('a changed scenario runs itself, docs and unit tests run none', () => {
