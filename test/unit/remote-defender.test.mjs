@@ -8,6 +8,10 @@ class Position {
 		Object.assign(this, {x, y, roomName});
 	}
 
+	findClosestByRange() {
+		return null;
+	}
+
 	getRangeTo(other) {
 		const target = other.pos ?? other;
 		return target.roomName === this.roomName ? Math.max(Math.abs(target.x - this.x), Math.abs(target.y - this.y)) : Infinity;
@@ -131,7 +135,7 @@ function defender(start) {
 	const calls = [];
 	const creep = {
 		calls,
-		pos: Object.assign(start, {findClosestByRange: () => null}),
+		pos: start,
 		memory: {target: 'W3N1@9x20', pathTarget: 'W3N1@9x20', operation: 'mine:W3N1'},
 		room: {name: start.roomName, isMine: () => false, enemyCreeps: {}},
 		isPartOfTrain: () => false,
