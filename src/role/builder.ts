@@ -312,7 +312,7 @@ export default class BuilderRole extends Role {
 		if (!best || best.priority <= 0) {
 			// Collecting targets is expensive, so a waiting creep only looks again later.
 			if (options.some(option => option.priority > 0 && !allowed.includes(option))) {
-				creep.heapMemory.waitForWorkUntil = Game.time + AVOIDED_WORK_INTERVAL;
+				creep.heapMemory.waitForWorkUntil = (Game.time as number) + AVOIDED_WORK_INTERVAL;
 			}
 
 			return;
