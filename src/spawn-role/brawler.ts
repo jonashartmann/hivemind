@@ -102,9 +102,12 @@ export default class BrawlerSpawnRole extends SpawnRole {
 			// Don't spawn simple source defenders in quick succession.
 			// If they fail, there's a stronger enemy that we need to deal with
 			// in a different way.
-			const targetPos = encodePosition(new RoomPosition(25, 25, pos.roomName));
+			const sourceLocation = encodePosition(pos);
+			const target = operation.getDefenseTarget(sourceLocation);
+			if (!target) continue;
+
 			const defenseTimeDiff = operation.isProfitable() ? 300 : 1500;
-			if (room.memory.recentBrawler && Game.time - (room.memory.recentBrawler[targetPos] || -10_000) < defenseTimeDiff) continue;
+			if (room.memory.recentBrawler && Game.time - (room.memory.recentBrawler[operation.name] || -10_000) < defenseTimeDiff) continue;
 
 			const brawlers = _.filter(Game.creepsByRole.brawler || [], (creep: BrawlerCreep) => creep.memory.operation === 'mine:' + pos.roomName);
 			if (_.size(brawlers) > 0) continue;
@@ -114,11 +117,10 @@ export default class BrawlerSpawnRole extends SpawnRole {
 
 			if (responseType === RESPONSE_NONE) continue;
 
-			const sourceLocation = encodePosition(pos);
 			options.push({
 				priority: 3,
 				weight: 1,
-				targetPos,
+				targetPos: encodePosition(target),
 				pathTarget: sourceLocation,
 				responseType,
 				operation: operation.name,
@@ -488,7 +490,7 @@ export default class BrawlerSpawnRole extends SpawnRole {
 		}
 
 		if (!room.memory.recentBrawler) room.memory.recentBrawler = {};
-		room.memory.recentBrawler[position] = Game.time;
+		room.memory.recentBrawler[option.operation] = Game.time;
 
 		hivemind.log('creeps', room.name).info('Spawning new brawler', name, 'to defend', position);
 	}

@@ -60,6 +60,11 @@ declare global {
 		patrolPoint: Id<StructureKeeperLair>;
 	}
 
+	interface CachedPath {
+		// The remote mining path, not replaced by other movement.
+		isRemotePath?: boolean;
+	}
+
 	interface BrawlerCreepHeapMemory extends CreepHeapMemory {
 		// Ids of targets we couldn't reach, with the time until we ignore them.
 		_unreachableTargets?: Record<string, number>;
@@ -119,15 +124,6 @@ export default class BrawlerRole extends Role {
 
 		if (creep.memory.squadUnitType === 'builder') {
 			creep.memory.fillWithEnergy = true;
-		}
-
-		if (creep.memory.pathTarget) {
-			// Reuse remote harvesting path.
-			const pathManager = new PathManager();
-			const path = pathManager.getPathFor(decodePosition(creep.memory.pathTarget));
-			if (path) {
-				creep.setCachedPath(serializePositionPath(path), true);
-			}
 		}
 	}
 
@@ -268,7 +264,8 @@ export default class BrawlerRole extends Role {
 		}
 
 		// Attack structures under target flag (even if non-hostile, like walls).
-		const directStructures = targetPosition.lookFor(LOOK_STRUCTURES);
+		// Remote defenders may be sent to a path tile, don't attack our road there.
+		const directStructures = creep.memory.operation ? [] : targetPosition.lookFor(LOOK_STRUCTURES);
 		for (const structure of (directStructures as AnyOwnedStructure[]) || []) {
 			if (structure.structureType !== STRUCTURE_CONTROLLER && structure.hits) {
 				structures.push(structure);
@@ -418,9 +415,12 @@ export default class BrawlerRole extends Role {
 				});
 			}
 
-			if (!enemiesNearby && creep.interRoomTravel(targetPosition, allowDanger)) return;
+			if (!enemiesNearby && this.travelToTarget(creep, targetPosition, allowDanger)) return;
 
 			if (enemiesNearby) {
+				// Fighting takes us off the remote path, load it again afterwards.
+				delete creep.memory.cachedPath?.isRemotePath;
+
 				// @todo We want to ideally move to `targetPosition`, so use that as target if possible.
 				container.get('CombatManager').performKitingMovement(creep, container.get('CombatManager').getMostValuableTarget(creep));
 				return;
@@ -468,7 +468,81 @@ export default class BrawlerRole extends Role {
 
 		if (isWaiting) return;
 
-		creep.whenInRange(10, new RoomPosition(25, 25, creep.pos.roomName), () => {});
+		this.waitForEnemies(creep);
+	}
+
+	/**
+	 * Moves toward the target room, along the remote mining path if we have one.
+	 *
+	 * @return {boolean}
+	 *   True if the creep is still on the way.
+	 */
+	travelToTarget(creep: BrawlerCreep, targetPosition: RoomPosition, allowDanger: boolean): boolean {
+		if (creep.memory.pathTarget) {
+			// The target may be too close to the border for isInRoom().
+			if (creep.pos.roomName === targetPosition.roomName && (creep.isInRoom() || creep.pos.getRangeTo(targetPosition) <= 3)) {
+				delete creep.memory.pathTarget;
+				creep.clearCachedPath();
+			}
+			else if (this.followRemotePath(creep, targetPosition.roomName)) return true;
+		}
+
+		return creep.interRoomTravel(targetPosition, allowDanger);
+	}
+
+	/**
+	 * Follows the remote mining path toward the source.
+	 *
+	 * @return {boolean}
+	 *   False if there is no path through the current room, it is used up, or we
+	 *   are past the target room.
+	 */
+	followRemotePath(creep: BrawlerCreep, targetRoom: string): boolean {
+		const isLoaded = creep.memory.cachedPath?.isRemotePath;
+		const path = isLoaded ? creep.getCachedPath() : new PathManager().getPathFor(decodePosition(creep.memory.pathTarget));
+		const rooms = path?.map(pos => pos.roomName) || [];
+		// Order from our room to the source, as the cached path already is.
+		if (!isLoaded) rooms.reverse();
+		const index = rooms.indexOf(creep.pos.roomName);
+		if (index === -1) return false;
+
+		// Past the target room, e.g. after kiting. Give up on the path, or it would
+		// lead us out again as soon as we're back.
+		const targetIndex = rooms.lastIndexOf(targetRoom);
+		if (targetIndex !== -1 && index > targetIndex) {
+			delete creep.memory.pathTarget;
+			creep.clearCachedPath();
+			return false;
+		}
+
+		if (!isLoaded) {
+			creep.setCachedPath(serializePositionPath(path), true);
+			creep.memory.cachedPath.isRemotePath = true;
+			// Or goTo() would take this for the path to its last target.
+			delete creep.memory.go;
+		}
+
+		if (creep.hasArrived()) {
+			creep.clearCachedPath();
+			return false;
+		}
+
+		creep.followCachedPath();
+		return true;
+	}
+
+	/**
+	 * Keeps a creep with nothing to fight in a useful place.
+	 */
+	waitForEnemies(creep: BrawlerCreep) {
+		if (creep.memory.operation && creep.memory.target) {
+			creep.whenInRange(3, decodePosition(creep.memory.target), () => null);
+			return;
+		}
+
+		// Range 21 covers all tiles away from the border, so it can be reached even
+		// if the center is blocked.
+		creep.whenInRange(creep.room.isMine() ? 10 : 21, new RoomPosition(25, 25, creep.pos.roomName), () => null);
 	}
 
 	isPositionBlocked(position: RoomPosition): boolean {
@@ -490,7 +564,7 @@ export default class BrawlerRole extends Role {
 	moveToEngageTarget(creep: BrawlerCreep, target: Creep | AnyStructure | null) {
 		if (!target) {
 			// @todo Still try to avoid other hostiles.
-			creep.whenInRange(10, new RoomPosition(25, 25, creep.pos.roomName), () => {});
+			this.waitForEnemies(creep);
 
 			return;
 		}
