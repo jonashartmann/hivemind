@@ -477,7 +477,7 @@ export default class NavMesh {
 		const startPos = typeof start === 'string'
 			? Game.rooms[start]?.isMine() && Game.rooms[start].structuresByType[STRUCTURE_SPAWN]?.[0]?.pos
 			: start;
-		const startExits = startPos ? this.getAvailableExits(startPos, startRoom) : this.memory.rooms[startRoom].exits;
+		const startExits = startPos ? this.getAvailableExits(startPos, startRoom, options.allowDanger) : this.memory.rooms[startRoom].exits;
 		this.addExitsToOpenList(startExits, openList, openListLookup, startRoom, endRoom);
 		this.addPortalsToOpenList(openList, openListLookup, startRoom, endRoom);
 
@@ -598,14 +598,18 @@ export default class NavMesh {
 		};
 	}
 
-	getAvailableExits(startPos: RoomPosition, roomName: string): Array<{
+	getAvailableExits(startPos: RoomPosition, roomName: string, allowDanger = false): Array<{
 		id: number;
 		center: number;
 	}> {
 		const roomMemory = this.memory.rooms[roomName];
 		if (!roomMemory.regions) return roomMemory.exits;
 
-		return this.getReachableExits(startPos);
+		const exits = this.getReachableExits(startPos, allowDanger);
+		// E.g. a start next to a source keeper.
+		if (exits.length === 0 && !allowDanger) return this.getReachableExits(startPos, true);
+
+		return exits;
 	}
 
 	getTargetExits(position: RoomPosition): number[] {
@@ -615,7 +619,7 @@ export default class NavMesh {
 	/**
 	 * Gets the exits which can be reached from a position inside its room.
 	 */
-	getReachableExits(position: RoomPosition): Array<{
+	getReachableExits(position: RoomPosition, allowDanger = true): Array<{
 		id: number;
 		center: number;
 	}> {
@@ -628,7 +632,7 @@ export default class NavMesh {
 		}));
 
 		// Targets next to source keepers are reachable, too.
-		const costMatrix = getCostMatrix(roomName, {ignoreMilitary: true, allowDanger: true});
+		const costMatrix = getCostMatrix(roomName, {ignoreMilitary: true, allowDanger});
 		const exitIds: number[] = [];
 		for (const region of regions) {
 			// Search outwards, the position itself might be blocked (source, controller).

@@ -5,6 +5,7 @@ FIND_DROPPED_RESOURCES RESOURCE_POWER FIND_HOSTILE_CREEPS RANGED_ATTACK */
 import hivemind from 'hivemind';
 import Role from 'role/role';
 import {mustNotProvoke} from 'utils/provocation';
+import {ROOM_CENTER_RANGE} from 'utils/map';
 
 declare global {
 	interface Creep {
@@ -86,7 +87,7 @@ export default class PowerHarvesterRole extends Role {
 
 		// @todo Move out of the way (use flee), but escort haulers back home.
 		const center = new RoomPosition(25, 25, creep.pos.roomName);
-		creep.whenInRange(5, center, () => {});
+		creep.whenInRange(creep.room.isMine() ? 5 : ROOM_CENTER_RANGE, center, () => {});
 	}
 
 	attackNearby(creep: PowerHarvesterCreep) {

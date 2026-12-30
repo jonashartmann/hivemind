@@ -57,13 +57,15 @@ function load(path, stubs) {
 }
 
 let squadTarget;
+let squadPosition = null;
 const squad = {
 	getOrders: () => (squadTarget ? [{target: squadTarget}] : []),
 	getSpawn: () => 'W1N1',
-	getTarget: () => null,
+	getTarget: () => squadPosition,
 };
 
 const {default: BrawlerRole} = load('../../src/role/brawler.ts', {
+	'utils/map': load('../../src/utils/map.ts', {}),
 	'utils/container': {default: {get: key => (key === 'SquadManager' ? {getSquad: () => squad} : {
 		getMostValuableTarget: () => null,
 		performKitingMovement() {},
@@ -122,6 +124,29 @@ test('an expansion squad creep in the same situation still fights', () => {
 	// The stubbed kiting does not move, so no travel means it stayed to fight.
 	assert.deepEqual(move({enemies: [dangerous], target: 'W2N2', squadName: 'expand'}), []);
 });
+
+for (const [name, position, range] of [
+	['a room centre', new RoomPosition(25, 25, 'W3N3'), 21],
+	['a controller', new RoomPosition(10, 30, 'W3N3'), 0],
+]) {
+	test(`a squad creep with ${name} as target waits within range ${range}`, () => {
+		squadTarget = null;
+		squadPosition = position;
+		const waits = [];
+		const creep = {
+			memory: {squadName: 'expand'},
+			room: {name: 'W3N3', isMine: () => false},
+			pos: new RoomPosition(40, 25, 'W3N3'),
+			isPartOfTrain: () => false,
+			getActiveBodyparts: () => 1,
+			whenInRange: (waitRange, pos) => waits.push([waitRange, pos]),
+		};
+		new BrawlerRole().performMilitaryMove(creep);
+		squadPosition = null;
+
+		assert.deepEqual(waits, [[range, position]]);
+	});
+}
 
 test('enemy spawns are shot before containers and roads', () => {
 	const structure = structureType => ({structureType, hits: 100, hitsMax: 100});

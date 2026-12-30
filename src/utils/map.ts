@@ -26,6 +26,17 @@ function handleMapArea(x: number, y: number, callback: TileCallback, range?: num
 	}
 }
 
+// As a travel target, the center of a room means "anywhere in this room". Range
+// 21 covers all tiles away from the border, so it can be reached even if the
+// center is blocked.
+const ROOM_CENTER_RANGE = 21;
+
+function isRoomCenter(position: {x: number; y: number}): boolean {
+	return position.x === 25 && position.y === 25;
+}
+
 export {
 	handleMapArea,
+	isRoomCenter,
+	ROOM_CENTER_RANGE,
 };

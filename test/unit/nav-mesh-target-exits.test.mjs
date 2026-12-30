@@ -127,9 +127,9 @@ function terrain(exits, inner = () => false) {
 	};
 }
 
-function buildMesh(rooms, spawns = {}) {
+function buildMesh(rooms, spawns = {}, keepers = {}) {
 	walls = rooms;
-	keeperTiles = {};
+	keeperTiles = keepers;
 	heap.clear();
 	searches = [];
 	const coords = roomName => roomName.match(/W(\d+)N(\d+)/).slice(1).map(Number);
@@ -288,6 +288,25 @@ test('an own room is left from its spawn', () => {
 	assert.deepEqual(names(mesh.findPath('W2N1', 'W1N1')), ['W2N1', 'W2N2', 'W1N2', 'W1N1']);
 });
 
+test('a start only uses exits it can reach without passing source keepers', () => {
+	// A band of keeper tiles splits the room.
+	const band = [23, 24, 25, 26, 27].flatMap(x => Array.from({length: 50}, (_, y) => [x, y]));
+	const mesh = buildMesh({
+		...splitRooms(),
+		W2N1: terrain([['right', 20, 25], ['top', 10, 15]]),
+	}, {}, {W2N1: band});
+	assert.equal(Memory.nav.rooms.W2N1.regions.length, 2);
+	const exits = (pos, allowDanger) => mesh.getAvailableExits(pos, 'W2N1', allowDanger).length;
+
+	assert.equal(exits(inWest), 1);
+	assert.equal(exits(inEast), 1);
+	assert.equal(exits(inWest, true), 2);
+	// Next to the keepers there is no way out without passing them.
+	assert.equal(exits(new RoomPosition(25, 25, 'W2N1')), 2);
+	assert.deepEqual(names(mesh.findPath(inWest, 'W1N1')), ['W2N1', 'W2N2', 'W1N2', 'W1N1']);
+	assert.deepEqual(names(mesh.findPath(inWest, 'W1N1', {allowDanger: true})), ['W2N1', 'W1N1']);
+});
+
 test('walking to the centre of a room does not need a free centre', () => {
 	const rooms = splitRooms();
 	rooms.W2N1 = terrain([['right', 20, 25], ['top', 10, 15]], (x, y) => Math.max(Math.abs(x - 25), Math.abs(y - 25)) <= 1);
@@ -297,6 +316,7 @@ test('walking to the centre of a room does not need a free centre', () => {
 	load('../../src/prototype/creep.movement.ts', {
 		'utils/nav-mesh': {default: NavMesh},
 		'utils/serialization': load('../../src/utils/serialization.ts'),
+		'utils/map': load('../../src/utils/map.ts'),
 		hivemind: {default: {segmentMemory: {isReady: () => true}}},
 	});
 

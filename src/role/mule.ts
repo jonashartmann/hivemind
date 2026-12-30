@@ -3,6 +3,7 @@ STRUCTURE_STORAGE STRUCTURE_TERMINAL FIND_SYMBOL_CONTAINERS */
 
 import Role from 'role/role';
 import TradeRoute from 'trade-route';
+import {ROOM_CENTER_RANGE} from 'utils/map';
 
 declare global {
 	interface MuleCreep extends Creep {
@@ -114,8 +115,8 @@ export default class MuleRole extends Role {
 
 		// Move to next room.
 		const target = new RoomPosition(25, 25, nextRoom);
-		if (creep.pos.getRangeTo(target) > 15) {
-			creep.moveToRange(target, 15);
+		if (creep.pos.getRangeTo(target) > ROOM_CENTER_RANGE) {
+			creep.moveToRange(target, ROOM_CENTER_RANGE);
 		}
 	}
 
