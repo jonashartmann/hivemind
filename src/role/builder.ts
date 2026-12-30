@@ -15,6 +15,8 @@ import {getResourcesIn} from 'utils/store';
 import {isAvoided} from 'utils/avoided-targets';
 import {getWantedUpgradeParts, usesUpgradeBudget} from 'utils/upgrade-budget';
 
+const AVOIDED_WORK_INTERVAL = 5;
+
 interface RepairOrder {
 	type: 'repair';
 	target: Id<Structure>;
@@ -47,6 +49,8 @@ declare global {
 	}
 
 	interface BuilderCreepHeapMemory extends CreepHeapMemory {
+		// Set while the only work left is avoided for a while.
+		waitForWorkUntil?: number;
 	}
 
 	interface RoomMemory {
@@ -105,7 +109,7 @@ export default class BuilderRole extends Role {
 		if (creep.memory.repairing) {
 			if (
 				!this.performRepair(creep)
-				&& !this.hasAvoidedWork(creep)
+				&& !(Game.time < creep.heapMemory.waitForWorkUntil)
 				&& (creep.room.defense.getEnemyStrength() < ENEMY_STRENGTH_NORMAL || creep.room.controller?.safeMode)
 			) {
 				creep.room.memory.noBuilderNeeded = Game.time;
@@ -237,6 +241,8 @@ export default class BuilderRole extends Role {
 	 *   True if an action was performed.
 	 */
 	performRepair(creep: BuilderCreep): boolean {
+		if (Game.time < creep.heapMemory.waitForWorkUntil) return false;
+
 		if (!creep.memory.order || !creep.memory.order.target || !Game.getObjectById(creep.memory.order.target)) {
 			this.calculateBuilderTarget(creep);
 		}
@@ -298,10 +304,19 @@ export default class BuilderRole extends Role {
 	 */
 	calculateBuilderTarget(creep: BuilderCreep) {
 		delete creep.memory.order;
+		delete creep.heapMemory.waitForWorkUntil;
 
-		const best: any = utilities.getBestOption(this.getAvailableBuilderTargets(creep)
-			.filter(option => !isAvoided(creep, option.object.id)));
-		if (!best || best.priority <= 0) return;
+		const options = this.getAvailableBuilderTargets(creep);
+		const allowed = options.filter(option => !isAvoided(creep, option.object.id));
+		const best: any = utilities.getBestOption(allowed);
+		if (!best || best.priority <= 0) {
+			// Collecting targets is expensive, so a waiting creep only looks again later.
+			if (options.some(option => option.priority > 0 && !allowed.includes(option))) {
+				creep.heapMemory.waitForWorkUntil = Game.time + AVOIDED_WORK_INTERVAL;
+			}
+
+			return;
+		}
 
 		delete creep.room.memory.noBuilderNeeded;
 		creep.memory.order = {
@@ -309,14 +324,6 @@ export default class BuilderRole extends Role {
 			target: best.object.id,
 			maxHealth: best.maxHealth,
 		};
-	}
-
-	/**
-	 * Checks if there is work that the creep is only leaving alone for a while.
-	 */
-	hasAvoidedWork(creep: BuilderCreep): boolean {
-		return Boolean(creep.heapMemory.avoidedTargets)
-			&& this.getAvailableBuilderTargets(creep).some(option => option.priority > 0 && isAvoided(creep, option.object.id));
 	}
 
 	/**

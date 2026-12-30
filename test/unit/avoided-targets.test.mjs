@@ -114,7 +114,8 @@ test('builder takes the next best target, and does not give up while all are avo
 	});
 	const role = new BuilderRole();
 	const option = (id, priority) => ({priority, weight: 1, type: 'build', object: {id}});
-	role.getAvailableBuilderTargets = () => [option('best', 4), option('next', 3)];
+	const targets = [option('best', 4), option('next', 3)];
+	role.getAvailableBuilderTargets = () => targets;
 	Game.getObjectById = () => null;
 	const creep = {
 		memory: {repairing: true},
@@ -133,7 +134,21 @@ test('builder takes the next best target, and does not give up while all are avo
 	avoidedTargets.avoidRescueTarget(creep, 'next');
 	assert.equal(choose(), undefined);
 
-	role.run(creep);
+	// A waiting builder collects targets once, and only every few ticks.
+	const collect = role.getAvailableBuilderTargets;
+	let collected = 0;
+	role.getAvailableBuilderTargets = () => {
+		collected++;
+		return collect();
+	};
+
+	delete creep.heapMemory.waitForWorkUntil;
+	for (let i = 0; i < 6; i++) {
+		role.run(creep);
+		Game.time++;
+	}
+
+	assert.equal(collected, 2);
 	assert.equal(creep.room.memory.noBuilderNeeded, undefined);
 	assert.deepEqual(creep.memory, {repairing: true});
 

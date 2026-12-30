@@ -122,6 +122,15 @@ test('what a marked creep asked of its old way does not move it back', () => {
 	assert.deepEqual(blocker.moves, []);
 });
 
+test('a neighbour a marked creep had asked to move can still be pushed', () => {
+	const creep = makeCreep(10, 10);
+	Object.setPrototypeOf(creep, Creep.prototype);
+	const neighbour = makeCreep(11, 10, {_blockingCreepMovement: creep});
+	run(creep, [neighbour], ['12,10']);
+	assert.deepEqual(neighbour.moves, ['12,10']);
+	assert.deepEqual(creep.moves, ['11,10']);
+});
+
 test('two marked creeps in a row do not undo each other', () => {
 	const creep = makeCreep(10, 10);
 	const neighbour = makeCreep(11, 10, {_stepAside: true, _hasMoveIntent: true});

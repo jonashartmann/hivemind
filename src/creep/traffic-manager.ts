@@ -67,6 +67,14 @@ export default class TrafficManager {
 			delete creep._hasMoveIntent;
 		}
 
+		// What they asked of others was for the way they gave up, and would keep
+		// those from being pushed.
+		if (marked.length > 0) {
+			for (const creep of [..._.values<Creep>(Game.creeps), ...powerCreeps]) {
+				if ((creep._blockingCreepMovement as Creep)?._stepAside) delete creep._blockingCreepMovement;
+			}
+		}
+
 		for (const creep of marked) {
 			// Unless an earlier one has pushed it away already.
 			if (!creep._hasMoveIntent) this.stepAside(creep);
@@ -78,8 +86,7 @@ export default class TrafficManager {
 			if (creep._hasMoveIntent) return;
 
 			const blockedCreep = creep._blockingCreepMovement;
-			// A rescued creep asked before it gave up its way.
-			if (blockedCreep instanceof Creep && (blockedCreep.fatigue || blockedCreep._stepAside)) return;
+			if (blockedCreep instanceof Creep && blockedCreep.fatigue) return;
 
 			this.dangerMatrix = getDangerMatrix(creep.room.name);
 
