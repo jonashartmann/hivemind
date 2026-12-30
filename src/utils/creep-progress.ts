@@ -1,8 +1,10 @@
 /**
- * Counts ticks in which a creep makes no progress, to report stuck and idle creeps.
+ * Counts ticks in which a creep makes no progress, to report stuck and idle
+ * creeps, and to free creeps that stand still with a job.
  */
 
 import hivemind from 'hivemind';
+import {avoidRescueTarget, hasRescueAvoidedTarget} from 'utils/avoided-targets';
 
 type Goal = {pos: RoomPosition; range: number};
 
@@ -16,16 +18,22 @@ declare global {
 	}
 
 	interface CreepHeapMemory {
-		progress?: {time: number; pos: RoomPosition; used: number; stuck: number; idle: number; goal?: Goal};
+		progress?: {time: number; pos: RoomPosition; used: number; stuck: number; blocked: number; idle: number; goal?: Goal};
 	}
 }
 
 // Creeps are only looked at this often, to save CPU. Whatever happens in between goes unseen.
 const SAMPLE_INTERVAL = 5;
 const STUCK_TICKS = 50;
+// Ticks of standing still with a job after which a creep is rescued.
+const RESCUE_TICKS = 50;
 const IDLE_TICKS = 50;
 const FIRST_LOG = 150;
 const LOG_INTERVAL = 500;
+
+// Targets that roles keep outside of orders.
+const HEAP_TARGETS = ['pickupTarget', 'deliveryTarget', 'energyPickupTarget'];
+const MEMORY_TARGETS = ['buildTarget', 'repairTarget', 'resourceTarget', 'pickupTarget'];
 
 // Roles that stand still for long stretches by design.
 const UNTRACKED_ROLES = new Set([
@@ -97,6 +105,46 @@ function logStuck(creep: Creep, ticks: number, order: any, goal?: Goal) {
 }
 
 /**
+ * Makes a creep give up its job and the way there, and step aside.
+ */
+function rescue(creep: Creep, order: any, goal?: Goal) {
+	const memory = creep.memory as any;
+	const heap = creep.heapMemory as any;
+	const targets = new Set<string>();
+	if (order?.target || order?.name) targets.add(order.target ?? order.name);
+
+	for (const [store, keys] of [[heap, HEAP_TARGETS], [memory, MEMORY_TARGETS]]) {
+		for (const key of keys as string[]) {
+			// A relay hauler has no second storage to go to.
+			if (!order && goal && key !== 'deliveryTarget' && store[key]) {
+				const target = Game.getObjectById<RoomObject & _HasId>(store[key]);
+				if (target?.pos.isEqualTo(goal.pos)) targets.add(store[key]);
+			}
+
+			// eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+			delete store[key];
+		}
+	}
+
+	delete memory.order;
+	delete heap.order;
+
+	creep.clearCachedPath();
+	creep.stopNavMeshMove();
+	delete memory.go;
+	delete heap._walk;
+	delete heap._stuckDetection;
+	delete heap._mtrTarget;
+	delete heap._mtrNextRoom;
+	creep._stepAside = true;
+
+	const avoided = [...targets].map(target => `${target} for ${String(avoidRescueTarget(creep, target))} ticks`);
+	hivemind.log('stuck', creep.pos.roomName).debug(
+		creep.name, formatPosition(creep.pos), 'rescued, avoiding', avoided.join(', ') || 'nothing',
+	);
+}
+
+/**
  * Updates a creep's progress counters every few ticks. Call once per tick after its role ran.
  *
  * @param {Creep} creep
@@ -114,7 +162,7 @@ export function trackProgress(creep: Creep) {
 	}
 
 	const used = creep.store.getUsedCapacity();
-	if (!creep.heapMemory.progress) creep.heapMemory.progress = {time: Game.time, pos: creep.pos, used, stuck: 0, idle: 0};
+	if (!creep.heapMemory.progress) creep.heapMemory.progress = {time: Game.time, pos: creep.pos, used, stuck: 0, blocked: 0, idle: 0};
 	const state = creep.heapMemory.progress;
 
 	const goal = getGoal(creep);
@@ -122,17 +170,31 @@ export function trackProgress(creep: Creep) {
 	const moved = !creep.pos.isEqualTo(state.pos);
 	const previousStuck = state.stuck;
 
+	// Waiting for fatigue to wear off is part of moving.
+	const isTired = !moved && creep.fatigue > 0 && creep.getActiveBodyparts(MOVE) > 0;
+
 	if (used !== state.used || (moved && state.goal && isInRange(creep.pos, state.goal))) {
 		state.stuck = 0;
+		state.blocked = 0;
 		state.idle = 0;
 	}
 	else if (moved) {
 		// A creep that was stuck for long only starts over once it gets somewhere.
 		if (state.stuck < STUCK_TICKS) state.stuck = 0;
+		state.blocked = 0;
 		state.idle = 0;
 	}
 	else if (order || goal) {
-		state.stuck += SAMPLE_INTERVAL;
+		if (!isTired) {
+			state.stuck += SAMPLE_INTERVAL;
+			state.blocked += SAMPLE_INTERVAL;
+		}
+
+		state.idle = 0;
+	}
+	else if (state.stuck >= STUCK_TICKS && hasRescueAvoidedTarget(creep)) {
+		// Its job is only out of reach for a while.
+		if (!isTired) state.stuck += SAMPLE_INTERVAL;
 		state.idle = 0;
 	}
 	else {
@@ -147,6 +209,11 @@ export function trackProgress(creep: Creep) {
 
 	if (state.stuck > previousStuck && state.stuck >= FIRST_LOG && (state.stuck - FIRST_LOG) % LOG_INTERVAL === 0) {
 		logStuck(creep, state.stuck, order, goal);
+	}
+
+	if (state.blocked >= RESCUE_TICKS) {
+		state.blocked = 0;
+		rescue(creep, order, goal);
 	}
 }
 

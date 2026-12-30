@@ -10,6 +10,7 @@ import TransporterRole from 'role/transporter';
 import {encodePosition, decodePosition} from 'utils/serialization';
 import {getRoomIntel} from 'room-intel';
 import {getUsername} from 'utils/account';
+import {isAvoided} from 'utils/avoided-targets';
 
 declare global {
 	interface RemoteBuilderCreep extends Creep {
@@ -196,7 +197,7 @@ export default class RemoteBuilderRole extends Role {
 
 		// Without a spawn, its construction site comes before anything else.
 		if (needsSpawn) {
-			const spawnSite = _.find(creep.room.find(FIND_MY_CONSTRUCTION_SITES), (site: ConstructionSite) => site.structureType === STRUCTURE_SPAWN);
+			const spawnSite = _.find(creep.room.find(FIND_MY_CONSTRUCTION_SITES), (site: ConstructionSite) => site.structureType === STRUCTURE_SPAWN && !isAvoided(this.creep, site.id));
 			if (spawnSite) {
 				creep.memory.buildTarget = spawnSite.id;
 				delete creep.memory.repairTarget;
@@ -275,7 +276,7 @@ export default class RemoteBuilderRole extends Role {
 					structure.hits < structure.hitsMax
 					&& (structure.my || hivemind.relations.isAlly(structure.owner.username)),
 			);
-			const targets = [...ramparts, ...spawns, ...towers];
+			const targets = [...ramparts, ...spawns, ...towers].filter(target => !isAvoided(this.creep, target.id));
 			if (targets.length > 0) {
 				this.creep.memory.repairTarget = targets[0].id;
 				this.creep.heapMemory.repairMinHits = minHits;
@@ -306,7 +307,7 @@ export default class RemoteBuilderRole extends Role {
 	determineBuildTarget() {
 		// Build structures.
 		const targets = this.creep.room.find(FIND_CONSTRUCTION_SITES, {
-			filter: site => site.my || hivemind.relations.isAlly(site.owner.username),
+			filter: site => (site.my || hivemind.relations.isAlly(site.owner.username)) && !isAvoided(this.creep, site.id),
 		});
 
 		// Build towers before building anything else.
@@ -336,6 +337,7 @@ export default class RemoteBuilderRole extends Role {
 				this.creep.room.structuresByType[STRUCTURE_RAMPART],
 				structure =>
 					structure.hits < hivemind.settings.get('minWallIntegrity')
+					&& !isAvoided(this.creep, structure.id)
 					&& (structure.my || hivemind.relations.isAlly(structure.owner.username)),
 			);
 
@@ -401,7 +403,9 @@ export default class RemoteBuilderRole extends Role {
 			}
 
 			// Try get energy from a source.
-			const source = creep.pos.findClosestByPath(FIND_SOURCES_ACTIVE);
+			const source = creep.pos.findClosestByPath(FIND_SOURCES_ACTIVE, {
+				filter: source => !isAvoided(creep, source.id),
+			});
 			if (source && (
 				creep.room.isMine()
 				|| !creep.room.controller?.reservation?.username

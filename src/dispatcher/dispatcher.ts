@@ -1,5 +1,6 @@
 import TaskProvider from 'dispatcher/task-provider';
 import utilities from 'utilities';
+import {isAvoided} from 'utils/avoided-targets';
 
 type ValidatorCallback<TaskType extends Task, ContextType> = (task: TaskType, context: ContextType) => boolean;
 
@@ -9,12 +10,15 @@ export default class Dispatcher<TaskType extends Task, ContextType> {
 	getTask(context: ContextType, validator?: ValidatorCallback<TaskType, ContextType>): TaskType {
 		const options: TaskType[] = [];
 		let highestPriority = -10;
+		const {creep} = context as {creep?: Creep};
 
 		for (const provider of this.getProvidersByPriority(context)) {
 			if (provider.getHighestPriority(context) < highestPriority) break;
 
 			for (const option of provider.getTasks(context)) {
 				if (option.priority < highestPriority) continue;
+				const {target, name} = option as {target?: string; name?: string};
+				if (creep && isAvoided(creep, target ?? name)) continue;
 				if (!provider.isValid(option, context)) continue;
 				if (validator && !validator(option, context)) continue;
 

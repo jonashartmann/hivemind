@@ -12,6 +12,7 @@ import Role from 'role/role';
 import {encodePosition, decodePosition, serializePositionPath} from 'utils/serialization';
 import {getResourcesIn} from 'utils/store';
 import {needsSpawnEnergyReserve} from 'utils/spawn-energy-reserve';
+import {isAvoided} from 'utils/avoided-targets';
 import cache from 'utils/cache';
 import {addDeliveredEnergy} from 'utils/export-stats';
 import Operation from 'operation/operation';
@@ -550,7 +551,8 @@ export default class RelayHaulerRole extends Role {
 			const container = creep.pos.findInRange(FIND_STRUCTURES, 1, {
 				filter: structure => structure.structureType === STRUCTURE_CONTAINER
 					&& structure.store.getFreeCapacity() < structure.store.getCapacity() * 0.1
-					&& structure.store.getUsedCapacity(RESOURCE_ENERGY) > 100,
+					&& structure.store.getUsedCapacity(RESOURCE_ENERGY) > 100
+					&& !isAvoided(creep, structure.id),
 			}) as StructureContainer[];
 			if (container.length > 0) creep.heapMemory.pickupTarget = container[0].id;
 			return container[0];
@@ -558,7 +560,7 @@ export default class RelayHaulerRole extends Role {
 
 		// @todo Check if there's a valid (short) path to the resource, or make sure it's on accessible terrain (eg not next to a source keeper).
 		const resources = creep.pos.findInRange(FIND_DROPPED_RESOURCES, 3, {
-			filter: resource => (resource.resourceType === RESOURCE_ENERGY || this.hasSourceRoomStorage(creep)) && resource.amount >= 20,
+			filter: resource => (resource.resourceType === RESOURCE_ENERGY || this.hasSourceRoomStorage(creep)) && resource.amount >= 20 && !isAvoided(creep, resource.id),
 		});
 
 		if (resources.length > 0) {
@@ -567,7 +569,8 @@ export default class RelayHaulerRole extends Role {
 		}
 
 		const tombstone = creep.pos.findInRange(FIND_TOMBSTONES, 3, {
-			filter: tombstone => (this.hasSourceRoomStorage(creep) ? tombstone.store.getUsedCapacity() : tombstone.store.getUsedCapacity(RESOURCE_ENERGY)) >= 20,
+			filter: tombstone => (this.hasSourceRoomStorage(creep) ? tombstone.store.getUsedCapacity() : tombstone.store.getUsedCapacity(RESOURCE_ENERGY)) >= 20
+				&& !isAvoided(creep, tombstone.id),
 		});
 
 		if (tombstone.length > 0) {
@@ -576,7 +579,8 @@ export default class RelayHaulerRole extends Role {
 		}
 
 		const ruin = creep.pos.findInRange(FIND_RUINS, 3, {
-			filter: ruin => (this.hasSourceRoomStorage(creep) ? ruin.store.getUsedCapacity() : ruin.store.getUsedCapacity(RESOURCE_ENERGY)) >= 20,
+			filter: ruin => (this.hasSourceRoomStorage(creep) ? ruin.store.getUsedCapacity() : ruin.store.getUsedCapacity(RESOURCE_ENERGY)) >= 20
+				&& !isAvoided(creep, ruin.id),
 		});
 
 		if (ruin.length > 0) {

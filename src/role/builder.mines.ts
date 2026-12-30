@@ -10,6 +10,7 @@ import hivemind from 'hivemind';
 import RemoteMiningOperation from 'operation/remote-mining';
 import Role from 'role/role';
 import {encodePosition, decodePosition, serializePositionPath} from 'utils/serialization';
+import {isAvoided} from 'utils/avoided-targets';
 
 declare global {
 	interface MineBuilderCreep extends Creep {
@@ -300,7 +301,7 @@ export default class MineBuilderRole extends Role {
 		if (!resource) {
 			// @todo Check if there's a valid (short) path to the resource.
 			const resources = creep.pos.findInRange(FIND_DROPPED_RESOURCES, 3, {
-				filter: resource => resource.resourceType === RESOURCE_ENERGY && resource.amount >= 100,
+				filter: resource => resource.resourceType === RESOURCE_ENERGY && resource.amount >= 100 && !isAvoided(creep, resource.id),
 			});
 			if (resources.length > 0) {
 				resource = resources[0];

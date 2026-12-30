@@ -12,7 +12,10 @@ import utilities from 'utilities';
 import {throttle} from 'utils/throttle';
 import {ENEMY_STRENGTH_NONE, ENEMY_STRENGTH_NORMAL} from 'room-defense';
 import {getResourcesIn} from 'utils/store';
+import {isAvoided} from 'utils/avoided-targets';
 import {getWantedUpgradeParts, usesUpgradeBudget} from 'utils/upgrade-budget';
+
+const AVOIDED_WORK_INTERVAL = 5;
 
 interface RepairOrder {
 	type: 'repair';
@@ -46,6 +49,8 @@ declare global {
 	}
 
 	interface BuilderCreepHeapMemory extends CreepHeapMemory {
+		// Set while the only work left is avoided for a while.
+		waitForWorkUntil?: number;
 	}
 
 	interface RoomMemory {
@@ -104,6 +109,7 @@ export default class BuilderRole extends Role {
 		if (creep.memory.repairing) {
 			if (
 				!this.performRepair(creep)
+				&& !(Game.time < creep.heapMemory.waitForWorkUntil)
 				&& (creep.room.defense.getEnemyStrength() < ENEMY_STRENGTH_NORMAL || creep.room.controller?.safeMode)
 			) {
 				creep.room.memory.noBuilderNeeded = Game.time;
@@ -235,6 +241,8 @@ export default class BuilderRole extends Role {
 	 *   True if an action was performed.
 	 */
 	performRepair(creep: BuilderCreep): boolean {
+		if (Game.time < creep.heapMemory.waitForWorkUntil) return false;
+
 		if (!creep.memory.order || !creep.memory.order.target || !Game.getObjectById(creep.memory.order.target)) {
 			this.calculateBuilderTarget(creep);
 		}
@@ -296,9 +304,19 @@ export default class BuilderRole extends Role {
 	 */
 	calculateBuilderTarget(creep: BuilderCreep) {
 		delete creep.memory.order;
+		delete creep.heapMemory.waitForWorkUntil;
 
-		const best: any = utilities.getBestOption(this.getAvailableBuilderTargets(creep));
-		if (!best || best.priority <= 0) return;
+		const options = this.getAvailableBuilderTargets(creep);
+		const allowed = options.filter(option => !isAvoided(creep, option.object.id));
+		const best: any = utilities.getBestOption(allowed);
+		if (!best || best.priority <= 0) {
+			// Collecting targets is expensive, so a waiting creep only looks again later.
+			if (options.some(option => option.priority > 0 && !allowed.includes(option))) {
+				creep.heapMemory.waitForWorkUntil = (Game.time as number) + AVOIDED_WORK_INTERVAL;
+			}
+
+			return;
+		}
 
 		delete creep.room.memory.noBuilderNeeded;
 		creep.memory.order = {

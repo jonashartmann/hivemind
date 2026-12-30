@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import * as avoidedTargets from '../../src/utils/avoided-targets.ts';
 
 Object.assign(globalThis, {
 	Structure: class {},
@@ -58,11 +59,12 @@ const roomDefense = {ENEMY_STRENGTH_NONE: 0, ENEMY_STRENGTH_NORMAL: 2};
 const hivemind = {default: {settings: {get: () => 100_000}}};
 const BuilderRole = load('../../src/role/builder.ts', {
 	'room-defense': roomDefense,
+	'utils/avoided-targets': avoidedTargets,
 	hivemind,
 	utilities: {default: load('../../src/utilities.ts')},
 	'utils/cache': {default: {inHeap: (key, ttl, callback) => callback(), inObject: (object, key, ttl, callback) => callback()}},
 });
-const RemoteBuilderRole = load('../../src/role/builder.remote.ts', {hivemind});
+const RemoteBuilderRole = load('../../src/role/builder.remote.ts', {hivemind, 'utils/avoided-targets': avoidedTargets});
 const RoomManager = load('../../src/room/room-manager.ts', {
 	'utils/persistent-feature-flag': {default: class {}},
 });
@@ -109,7 +111,7 @@ test('builder in a room without a spawn builds the spawn before a tower', () => 
 	};
 	const builder = new BuilderRole();
 	builder.isSafePosition = () => true;
-	const creep = {room, memory: {}, pos: {getRangeTo: () => 1}};
+	const creep = {room, memory: {}, heapMemory: {}, pos: {getRangeTo: () => 1}};
 	builder.calculateBuilderTarget(creep);
 
 	assert.equal(creep.memory.order.target, 'spawn');
