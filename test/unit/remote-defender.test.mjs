@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import ts from 'typescript';
+
+class Position {
+	constructor(x, y, roomName) {
+		Object.assign(this, {x, y, roomName});
+	}
+
+	getRangeTo(other) {
+		const target = other.pos ?? other;
+		return target.roomName === this.roomName ? Math.max(Math.abs(target.x - this.x), Math.abs(target.y - this.y)) : Infinity;
+	}
+}
+
+Object.assign(globalThis, {
+	RoomPosition: Position,
+	StructureController: class {},
+	ATTACK: 'attack',
+	RANGED_ATTACK: 'ranged_attack',
+	HEAL: 'heal',
+	RESOURCE_ENERGY: 'energy',
+	SYSTEM_USERNAME: 'Screeps',
+	Memory: {rooms: {}},
+	Game: {time: 100, creepsByRole: {}, operationsByType: {mining: {}}, operations: {}},
+	_: {
+		filter: (list, predicate) => list.filter(predicate),
+		size: list => list.length,
+		each: (object, iteratee) => Object.entries(object).every(([key, value]) => iteratee(value, key) !== false),
+	},
+});
+
+const encodePosition = ({x, y, roomName}) => `${roomName}@${x}x${y}`;
+const decodePosition = position => {
+	const [, roomName, x, y] = position.match(/^(\w+)@(\d+)x(\d+)$/);
+	return new Position(Number(x), Number(y), roomName);
+};
+
+let remotePath;
+const stubs = {
+	hivemind: {default: {settings: {get: () => []}, relations: {isAlly: () => false}, log: () => ({info() {}})}},
+	'utils/serialization': {encodePosition, decodePosition, serializePositionPath: path => path.map(encodePosition)},
+	'utils/safe-room': {isProtectedRoom: () => false},
+	'utils/provocation': {isReservedByStrongerPlayer: () => false, mustNotProvoke: () => false},
+	'utils/container': {default: {get: () => null}},
+	'empire/remote-path-manager': {default: class {
+		getPathFor() {
+			return remotePath;
+		}
+	}},
+	'operation/operation': {default: class {
+		constructor(name) {
+			this.name = name;
+			this.roomName = name.split(':')[1];
+			this.memory = {};
+		}
+
+		addResourceCost() {}
+	}},
+};
+
+function load(path) {
+	const source = readFileSync(new URL(path, import.meta.url), 'utf8');
+	const {outputText} = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020}});
+	const module = {exports: {}};
+	new Function('require', 'module', 'exports', outputText)(name => stubs[name] ?? {default: class {}}, module, module.exports);
+	return module.exports.default;
+}
+
+const Operation = load('../../src/operation/remote-mining.ts');
+const SpawnRole = load('../../src/spawn-role/brawler.ts');
+const BrawlerRole = load('../../src/role/brawler.ts');
+
+// Paths start at the source in W3N1 and end in our room W1N1.
+const pathFrom = y => [
+	...[10, 11, 12].map(x => new Position(x, y, 'W3N1')),
+	...[10, 11, 12].map(x => new Position(x, y, 'W2N1')),
+	new Position(10, y, 'W1N1'),
+];
+const sources = [new Position(9, 20, 'W3N1'), new Position(9, 30, 'W3N1')];
+const enemies = {safe: false, expires: 200};
+
+function spawnSetup(rooms) {
+	Memory.rooms = rooms;
+	const operation = new Operation('mine:W3N1');
+	Object.assign(operation, {
+		getPaths: () => Object.fromEntries(sources.map(source => [encodePosition(source), {path: pathFrom(source.y)}])),
+		getRoomsOnPath: () => ['W3N1', 'W2N1', 'W1N1'],
+		isPathBlocked: () => false,
+		isProfitable: () => true,
+		// Cached in the game.
+		isUnderAttack: () => true,
+		getTotalEnemyData: () => ({}),
+	});
+	Game.operationsByType.mining['mine:W3N1'] = operation;
+	Game.operations['mine:W3N1'] = operation;
+
+	const spawnRole = new SpawnRole();
+	spawnRole.isActivelyUsedSource = () => true;
+	spawnRole.getDefenseCreepSize = () => 1;
+	spawnRole.calculateBodyCost = () => 0;
+	const room = {name: 'W1N1', memory: {}, getRemoteHarvestSourcePositions: () => sources, getEffectiveAvailableEnergy: () => 10_000};
+	const getOptions = () => {
+		const options = [];
+		spawnRole.getRemoteDefenseSpawnOptions(room, options);
+		return options;
+	};
+
+	return {spawnRole, room, getOptions};
+}
+
+test('defenders go to the source if the mined room is attacked', () => {
+	const {getOptions} = spawnSetup({W3N1: {enemies}, W2N1: {enemies}});
+	assert.deepEqual(getOptions().map(option => option.targetPos), ['W3N1@9x20', 'W3N1@9x30']);
+});
+
+test('defenders go to a path tile if only a room on the way is attacked', () => {
+	const {getOptions} = spawnSetup({W2N1: {enemies}});
+	assert.deepEqual(getOptions().map(option => option.targetPos), ['W2N1@11x20', 'W2N1@11x30']);
+});
+
+test('the cooldown after a spawn applies to all sources of the room', () => {
+	const {spawnRole, room, getOptions} = spawnSetup({W3N1: {enemies}});
+	spawnRole.onSpawn(room, getOptions()[0], [], 'defender');
+	assert.deepEqual(getOptions(), []);
+});
+
+// A creep that moves one tile of its cached path per tick.
+function defender(start) {
+	const calls = [];
+	const creep = {
+		calls,
+		pos: Object.assign(start, {findClosestByRange: () => null}),
+		memory: {target: 'W3N1@9x20', pathTarget: 'W3N1@9x20', operation: 'mine:W3N1'},
+		room: {name: start.roomName, isMine: () => false, enemyCreeps: {}},
+		isPartOfTrain: () => false,
+		isInRoom: () => creep.pos.x > 2 && creep.pos.x < 47 && creep.pos.y > 2 && creep.pos.y < 47,
+		getActiveBodyparts: type => (type === 'attack' ? 1 : 0),
+		setCachedPath(path, reverse) {
+			const positions = path.map(decodePosition);
+			this.memory.cachedPath = {path: reverse ? positions.reverse() : positions, position: 0};
+		},
+		getCachedPath: () => creep.memory.cachedPath.path,
+		clearCachedPath: () => delete creep.memory.cachedPath,
+		hasArrived: () => false,
+		followCachedPath() {
+			const next = this.memory.cachedPath.path[this.memory.cachedPath.position++];
+			if (next) this.move(next);
+		},
+		move(position) {
+			calls.push(encodePosition(position));
+			this.pos = position;
+			this.room.name = position.roomName;
+		},
+		interRoomTravel(target) {
+			if (this.pos.roomName === target.roomName) return false;
+
+			calls.push('interRoomTravel ' + encodePosition(target));
+			return true;
+		},
+		whenInRange: (range, target) => calls.push(`range ${range} ${encodePosition(target)}`),
+	};
+
+	return creep;
+}
+
+const role = new BrawlerRole();
+const step = (creep, ticks = 1) => {
+	for (let i = 0; i < ticks; i++) role.performMilitaryMove(creep);
+};
+
+test('a defender follows the remote path to the target room', () => {
+	remotePath = pathFrom(20);
+	const creep = defender(new Position(10, 20, 'W1N1'));
+	step(creep, 5);
+	assert.deepEqual(creep.calls, ['W1N1@10x20', 'W2N1@12x20', 'W2N1@11x20', 'W2N1@10x20', 'W3N1@12x20']);
+
+	// Arrived, the path is dropped and it waits at the source.
+	creep.calls.length = 0;
+	step(creep);
+	assert.deepEqual(creep.calls, ['range 3 W3N1@9x20']);
+	assert.equal(creep.memory.cachedPath, undefined);
+	assert.equal(creep.memory.pathTarget, undefined);
+});
+
+test('after a fight on the way, a defender goes back to the path', () => {
+	remotePath = pathFrom(20);
+	const creep = defender(new Position(10, 20, 'W1N1'));
+	step(creep, 2);
+	creep.room.enemyCreeps = {player: [{isDangerous: () => true, owner: {username: 'player'}}]};
+	let fights = 0;
+	stubs['utils/container'].default.get = () => ({
+		getMostValuableTarget: () => null,
+		performKitingMovement() {
+			fights++;
+			// What goTo() does.
+			creep.memory.cachedPath = {path: [], position: 0};
+		},
+	});
+	step(creep);
+	creep.room.enemyCreeps = {};
+	creep.calls.length = 0;
+	step(creep);
+	assert.equal(fights, 1);
+	assert.deepEqual(creep.calls, ['W1N1@10x20']);
+});
+
+test('without a path, a defender travels to its target position', () => {
+	remotePath = null;
+	const creep = defender(new Position(10, 20, 'W1N1'));
+	step(creep);
+	assert.deepEqual(creep.calls, ['interRoomTravel W3N1@9x20']);
+});
+
+for (const [isMine, range] of [[false, 21], [true, 10]]) {
+	test(`another brawler waits within range ${range} of the center, own room: ${isMine}`, () => {
+		const creep = defender(new Position(10, 20, 'W3N1'));
+		creep.memory = {target: 'W3N1@9x20'};
+		creep.room.isMine = () => isMine;
+		step(creep);
+		assert.deepEqual(creep.calls, [`range ${range} W3N1@25x25`]);
+	});
+}

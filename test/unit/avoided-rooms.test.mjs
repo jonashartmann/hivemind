@@ -218,6 +218,7 @@ for (const [strongPlayer, count] of [[true, 0], [false, 1]]) {
 			isPathBlocked: () => false,
 			isProfitable: () => true,
 			getTotalEnemyData: () => ({}),
+			getDefenseTarget: () => ({roomName: 'W4N4'}),
 			getRoomsOnPath: () => ['W3N3', 'W4N4'],
 		};
 		const spawnRole = new BrawlerSpawnRole();

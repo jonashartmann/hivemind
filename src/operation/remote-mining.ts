@@ -211,8 +211,7 @@ export default class RemoteMiningOperation extends Operation {
 	 * Checks if the target room is under attack.
 	 */
 	isUnderAttack(): boolean {
-		const roomMemory = Memory.rooms[this.roomName];
-		if (roomMemory?.enemies && !roomMemory.enemies.safe && roomMemory.enemies.expires > Game.time) return true;
+		if (this.hasEnemies(this.roomName)) return true;
 
 		// Check rooms en route as well.
 		return cache.inHeap('rmPathSafety:' + this.name, 10, () => {
@@ -227,13 +226,37 @@ export default class RemoteMiningOperation extends Operation {
 					checkedRooms[pos.roomName] = true;
 					if (isProtectedRoom(pos.roomName)) continue;
 
-					const roomMemory = Memory.rooms[pos.roomName];
-					if (roomMemory?.enemies && !roomMemory.enemies.safe && roomMemory.enemies.expires > Game.time) return true;
+					if (this.hasEnemies(pos.roomName)) return true;
 				}
 			}
 
 			return false;
 		});
+	}
+
+	/**
+	 * Checks if hostiles were recently seen in a room.
+	 */
+	hasEnemies(roomName: string): boolean {
+		const enemies = Memory.rooms[roomName]?.enemies;
+
+		return enemies && !enemies.safe && enemies.expires > Game.time;
+	}
+
+	/**
+	 * Gets the position a defender of the given source should move to, if any.
+	 */
+	getDefenseTarget(sourceLocation: string): RoomPosition | null {
+		if (this.hasEnemies(this.roomName) || this.hasInvaderCore()) return decodePosition(sourceLocation);
+
+		// Paths start at the source. Reverse to get the first room on the way there.
+		const path = [...(this.getPaths()[sourceLocation]?.path || [])].reverse();
+		const threatened = path.find(pos => !isProtectedRoom(pos.roomName) && this.hasEnemies(pos.roomName));
+		if (!threatened) return null;
+
+		const tiles = path.filter(pos => pos.roomName === threatened.roomName);
+
+		return tiles[Math.floor(tiles.length / 2)];
 	}
 
 	hasInvaderCore(): boolean {
@@ -251,8 +274,6 @@ export default class RemoteMiningOperation extends Operation {
 		};
 
 		for (const roomName of this.getRoomsOnPath()) {
-			// @todo Now that we're spawning defense for every room on the path,
-			// make sure brawlers actually move to threatened rooms.
 			const roomMemory = Memory.rooms[roomName];
 			if (!roomMemory?.enemies || isProtectedRoom(roomName)) continue;
 			if (roomMemory.enemies.hasInvaderCore) totalEnemyData.hasInvaderCore = true;

@@ -4,6 +4,8 @@
 // - traveller: reaches the next room
 // - trapped: wants to go to a walled-in target. It may not search for a path all the time, and has to
 //   move on normally once it gets a target it can reach.
+// - brawler: the bot's own defender, sent to a source in a room that walls split in two and whose center
+//   is blocked. It has to damage the hostile creep next to the source.
 // Limits are in ticks and path searches, so the result does not depend on how busy the machine is.
 // Usage: node movement.js   (build first: npm run build in the repo root)
 const fs = require('fs');
@@ -13,10 +15,13 @@ const {ScreepsServer} = require('screeps-server-mockup');
 const HOME = 'W0N1'; // the bot's room, it leaves the test room alone
 const ROOM = 'W0N2';
 const NEXT_ROOM = 'W1N2';
+const SPLIT_ROOM = 'W2N2';
+const SOURCE = {x: 10, y: 40}; // in the southern half of the split room
+const BRAWLER_LIMIT = 90;
 const TRAPPED_TICKS = 100;
 const MAX_FAILED_SEARCHES = 8;
 const LIMITS = {walker: 90, pusher: 40, traveller: 100, trapped: TRAPPED_TICKS + 30};
-const MAX_TICKS = Math.max(...Object.values(LIMITS)) + 1;
+const MAX_TICKS = Math.max(...Object.values(LIMITS), BRAWLER_LIMIT) + 1;
 process.chdir(__dirname);
 
 const getFreePort = () => new Promise(resolve => {
@@ -79,6 +84,15 @@ const buildRoom = terrain => {
 const buildNextRoom = terrain => {
 	fill(terrain, 1, 1, 48, 48, 'plain');
 	fill(terrain, 49, 20, 49, 30, 'plain');
+	fill(terrain, 0, 35, 0, 40, 'plain'); // the exit to the split room
+};
+
+const buildSplitRoom = terrain => {
+	fill(terrain, 0, 0, 49, 49, 'wall');
+	fill(terrain, 1, 1, 48, 48, 'plain');
+	fill(terrain, 1, 22, 48, 27, 'wall'); // splits the room and blocks its center
+	fill(terrain, 49, 35, 49, 40, 'plain'); // only the southern half has an exit
+	terrain.set(SOURCE.x, SOURCE.y, 'wall');
 };
 
 (async () => {
@@ -90,13 +104,15 @@ const buildNextRoom = terrain => {
 	try {
 		await server.world.stubWorld();
 		const {db, env} = await server.world.load();
-		for (const [room, build] of [[ROOM, buildRoom], [NEXT_ROOM, buildNextRoom]]) {
+		for (const [room, build] of [[ROOM, buildRoom], [NEXT_ROOM, buildNextRoom], [SPLIT_ROOM, buildSplitRoom]]) {
 			const terrain = await server.world.getTerrain(room);
 			build(terrain);
 			await server.world.setTerrain(room, terrain);
 		}
 		await db['rooms.objects'].removeWhere({room: ROOM});
 		await db.rooms.update({_id: ROOM}, {$set: {active: true}});
+		await db['rooms.objects'].removeWhere({room: SPLIT_ROOM});
+		await db.rooms.update({_id: SPLIT_ROOM}, {$set: {active: true}});
 
 		const bot = await server.world.addBot({username: 'hivemind', room: HOME, x: 21, y: 18, cpu: 100, modules: {main, bot: code}});
 		bot.on('console', logs => {
@@ -106,27 +122,38 @@ const buildNextRoom = terrain => {
 			}
 		});
 		const starts = {walker: [5, 5], pusher: [20, 40], blocker: [25, 40], traveller: [5, 25], trapped: [30, 10]};
+		const addCreep = (room, x, y, user, name, parts) => server.world.addRoomObject(room, 'creep', x, y, {user, name, body: parts.map(type => ({type, hits: 100})), store: {}, storeCapacity: 0, hits: 100 * parts.length, hitsMax: 100 * parts.length, spawning: false, fatigue: 0, ageTime: 10_000, notifyWhenAttacked: false});
 		for (const [name, [x, y]] of Object.entries(starts)) {
-			await server.world.addRoomObject(ROOM, 'creep', x, y, {user: bot.id, name, body: [{type: 'move', hits: 100}], store: {}, storeCapacity: 0, hits: 100, hitsMax: 100, spawning: false, fatigue: 0, ageTime: 10_000, notifyWhenAttacked: false});
+			await addCreep(ROOM, x, y, bot.id, name, ['move']);
 		}
+
+		await server.world.addRoomObject(SPLIT_ROOM, 'source', SOURCE.x, SOURCE.y, {energy: 1500, energyCapacity: 1500, ticksToRegeneration: 300});
+		await addCreep(NEXT_ROOM, 25, 10, bot.id, 'brawler', ['move', 'attack']);
+		// An invader without move parts stays where it is.
+		await addCreep(SPLIT_ROOM, SOURCE.x + 1, SOURCE.y, '2', 'invader', ['tough', 'tough', 'tough', 'tough', 'tough']);
+		const brawler = {role: 'brawler', target: `${SPLIT_ROOM}@${SOURCE.x}x${SOURCE.y}`, operation: 'mine:' + SPLIT_ROOM};
 		// A creep without a role would become a brawler or scout.
-		await env.set(env.keys.MEMORY + bot.id, JSON.stringify({creeps: Object.fromEntries(Object.keys(starts).map(name => [name, {role: 'movementTest'}]))}));
+		await env.set(env.keys.MEMORY + bot.id, JSON.stringify({creeps: {...Object.fromEntries(Object.keys(starts).map(name => [name, {role: 'movementTest'}])), brawler}}));
 		await server.start();
 
 		let result;
-		for (let i = 0; i < MAX_TICKS + 5; i++) {
+		let brawlerTicks;
+		for (let i = 1; i <= MAX_TICKS + 5; i++) {
 			await server.tick();
 			result = JSON.parse(await bot.memory).movement;
-			if (Object.keys(result?.done || {}).length === Object.keys(LIMITS).length) break;
+			const invader = await db['rooms.objects'].findOne({room: SPLIT_ROOM, type: 'creep', user: '2'});
+			if (!brawlerTicks && invader?.hits < invader?.hitsMax) brawlerTicks = i;
+			if (brawlerTicks && Object.keys(result?.done || {}).length === Object.keys(LIMITS).length) break;
 		}
 
 		const {done = {}, failedSearches} = result || {};
+		if (brawlerTicks) done.brawler = brawlerTicks;
 		// Must not start with {"ticks": tooling reads that line as the baseline result.
 		console.log(JSON.stringify({scenario: 'movement', arrived: done, failedSearches, errors: errors.length}));
 
 		const fails = [];
 		if (errors.length > 0) fails.push(`${errors.length} errors, first: ${errors[0]}`);
-		for (const [name, limit] of Object.entries(LIMITS)) {
+		for (const [name, limit] of Object.entries({...LIMITS, brawler: BRAWLER_LIMIT})) {
 			if (!done[name]) fails.push(`${name} did not arrive`);
 			else if (done[name] > limit) fails.push(`${name} took ${done[name]} ticks, limit ${limit}`);
 		}

@@ -179,6 +179,7 @@ for (const [path, count] of [[['strong', 'weak'], 0], [['weak'], 1]]) {
 			isPathBlocked: () => false,
 			isProfitable: () => true,
 			getTotalEnemyData: () => ({}),
+			getDefenseTarget: () => ({roomName: 'weak'}),
 			getPaths: () => [],
 			getRoomsOnPath: () => path,
 		}}};
