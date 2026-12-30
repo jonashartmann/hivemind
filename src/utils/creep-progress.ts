@@ -1,6 +1,7 @@
 /**
  * Counts ticks in which a creep makes no progress, to report stuck and idle
- * creeps, and to free creeps that stand still with a job.
+ * creeps, and to free creeps that stand still with a job. Also counts how long
+ * creeps travel without getting to a new room.
  */
 
 import hivemind from 'hivemind';
@@ -19,8 +20,31 @@ declare global {
 
 	interface CreepHeapMemory {
 		progress?: {time: number; pos: RoomPosition; used: number; stuck: number; blocked: number; idle: number; goal?: Goal};
+		_travel?: Travel;
+		_givenUp?: {room: string; until: number};
+	}
+
+	interface PowerCreepHeapMemory {
+		_travel?: Travel;
+		_givenUp?: {room: string; until: number};
 	}
 }
+
+// The current trip to another room.
+type Travel = {
+	target: string;
+	ticks: number;
+	visited: string[];
+	time?: number;
+	retried?: boolean;
+	// Exit which the route may not use.
+	avoid?: string;
+};
+
+// Ticks without getting to a new room, after which a creep tries another route,
+// and then gives up for a while.
+const TRAVEL_TICKS = 200;
+const GIVE_UP_TICKS = 500;
 
 // Creeps are only looked at this often, to save CPU. Whatever happens in between goes unseen.
 const SAMPLE_INTERVAL = 5;
@@ -215,6 +239,56 @@ export function trackProgress(creep: Creep) {
 		state.blocked = 0;
 		rescue(creep, order, goal);
 	}
+}
+
+/**
+ * Counts a tick of travelling to another room.
+ *
+ * @return {boolean}
+ *   True if the creep has not entered a new room for too long.
+ */
+export function countTravel(creep: Creep | PowerCreep, targetRoom: string): boolean {
+	const {roomName} = creep.pos;
+	let state = creep.heapMemory._travel;
+	if (state?.target !== targetRoom) {
+		state = {target: targetRoom, ticks: 0, visited: [roomName]};
+		creep.heapMemory._travel = state;
+	}
+
+	if (!state.visited.includes(roomName)) {
+		state.visited.push(roomName);
+		state.ticks = 0;
+	}
+	else if (state.time !== Game.time && !('fatigue' in creep && creep.fatigue > 0) && hivemind.segmentMemory.isReady()) {
+		state.ticks++;
+	}
+
+	state.time = Game.time;
+	return state.ticks >= TRAVEL_TICKS;
+}
+
+/**
+ * Starts counting again, for another try without the given exit.
+ */
+export function retryTravel(creep: Creep | PowerCreep, avoid?: string) {
+	const {target} = creep.heapMemory._travel;
+	creep.heapMemory._travel = {target, ticks: 0, visited: [creep.pos.roomName], time: Game.time, retried: true, avoid};
+}
+
+export function giveUpTravel(creep: Creep | PowerCreep, target: RoomPosition) {
+	const avoided = creep.heapMemory._travel?.avoid;
+	delete creep.heapMemory._travel;
+	creep.heapMemory._givenUp = {room: target.roomName, until: (Game.time as number) + GIVE_UP_TICKS};
+
+	hivemind.log('creeps', creep.pos.roomName).info(
+		creep.name, `(${String((creep.memory as CreepMemory).role ?? 'power creep')})`, formatPosition(creep.pos),
+		'gave up travelling to', formatPosition(target), 'avoided exit', avoided ?? 'none',
+	);
+}
+
+export function hasGivenUp(creep: Creep | PowerCreep, targetRoom: string): boolean {
+	const givenUp = creep.heapMemory._givenUp;
+	return givenUp?.room === targetRoom && Game.time < givenUp.until;
 }
 
 /**

@@ -201,6 +201,7 @@ for (const [isMine, move] of [[false, 'interRoomTravel'], [true, 'performKitingM
 
 const {default: BrawlerSpawnRole} = load('../../src/spawn-role/brawler.ts', {
 	'utils/serialization': {encodePosition: position => position.roomName},
+	'utils/cache': {default: {fromHeap: () => undefined}},
 	'utils/provocation': {isReservedByStrongerPlayer: () => false},
 });
 

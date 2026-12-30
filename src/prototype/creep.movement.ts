@@ -7,6 +7,7 @@ import hivemind from 'hivemind';
 import NavMesh from 'utils/nav-mesh';
 import settings from 'settings-manager';
 import utilities from 'utilities';
+import {countTravel, giveUpTravel, hasGivenUp, retryTravel} from 'utils/creep-progress';
 import {encodePosition, decodePosition, serializePositionPath, deserializePositionPath} from 'utils/serialization';
 import {handleMapArea, isRoomCenter, ROOM_CENTER_RANGE} from 'utils/map';
 import type {GetPathOptions} from 'utilities';
@@ -1129,6 +1130,14 @@ Creep.prototype.isInRoom = function (this: Creep | PowerCreep): boolean {
 Creep.prototype.interRoomTravel = function (this: Creep | PowerCreep, targetPos, allowDanger = false): boolean {
 	const isInTargetRoom = this.pos.roomName === targetPos.roomName;
 	if (!isInTargetRoom || (!this.isInRoom() && this.getNavMeshMoveTarget())) {
+		if (hasGivenUp(this, targetPos.roomName)) return false;
+
+		if (countTravel(this, targetPos.roomName) && !findOtherRoute(this, targetPos, allowDanger)) {
+			giveUpTravel(this, targetPos);
+			forgetWay(this);
+			return false;
+		}
+
 		if (this.heapMemory.moveWithoutNavMesh) {
 			if (!this.moveToRoom(targetPos.roomName, allowDanger)) {
 				delete this.heapMemory.moveWithoutNavMesh;
@@ -1152,9 +1161,38 @@ Creep.prototype.interRoomTravel = function (this: Creep | PowerCreep, targetPos,
 		return true;
 	}
 
+	delete this.heapMemory._travel;
 	this.stopNavMeshMove();
 	return false;
 };
+
+/**
+ * Forgets the current way to another room, so that it is searched again.
+ */
+function forgetWay(creep: Creep | PowerCreep) {
+	creep.stopNavMeshMove();
+	creep.clearCachedPath();
+	delete creep.heapMemory._mtrTarget;
+	delete creep.heapMemory._mtrNextRoom;
+	delete creep.memory.go;
+}
+
+/**
+ * Looks for a nav mesh route without the exit the creep failed at, once per trip.
+ */
+function findOtherRoute(creep: Creep | PowerCreep, targetPos: RoomPosition, allowDanger: boolean): boolean {
+	const path = creep.heapMemory._nmp?.path;
+	if (!path || creep.heapMemory._travel.retried) return false;
+
+	// The end of the route is the target, not an exit.
+	const index = creep.heapMemory._nmpi;
+	retryTravel(creep, path[index === path.length - 1 ? index - 1 : index]);
+	forgetWay(creep);
+	creep.heapMemory._meshFailures?.delete(encodePosition(targetPos));
+	initNavMemory(creep, targetPos, {allowDanger});
+
+	return Boolean(creep.heapMemory._nmp.path);
+}
 
 Creep.prototype.moveUsingNavMesh = function (this: Creep | PowerCreep, targetPos, options: GoToOptions) {
 	if (!hivemind.segmentMemory.isReady()) return OK;
@@ -1258,7 +1296,8 @@ function initNavMemory(creep: Creep | PowerCreep, targetPos: RoomPosition, optio
 	}
 
 	const mesh = new NavMesh();
-	const path = mesh.findPath(creep.pos, isRoomCenter(targetPos) ? targetPos.roomName : targetPos, options);
+	const avoid = creep.heapMemory._travel?.avoid;
+	const path = mesh.findPath(creep.pos, isRoomCenter(targetPos) ? targetPos.roomName : targetPos, {...options, avoidExit: avoid ? decodePosition(avoid) : undefined});
 	creep.heapMemory._meshFailures = rememberRouteSearch(pos, !path.incomplete, creep.heapMemory._meshFailures);
 	creep.heapMemory._nmp = {
 		incomplete: path.incomplete,

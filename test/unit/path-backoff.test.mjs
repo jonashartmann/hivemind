@@ -128,13 +128,15 @@ const stubs = {
 		NavMesh: {getRoomDistance: () => 1},
 	})[key]}},
 	hivemind: {default: {
-		log: () => ({error() {}, debug() {}}),
-		segmentMemory: {isReady: () => true},
+		log: () => ({error() {}, debug() {}, info: (...args) => world.lines.push(args.join(' '))}),
+		segmentMemory: {isReady: () => !world.noMemory},
 	}},
 	'utils/nav-mesh': {default: class {
-		findPath() {
+		findPath(start, end, options) {
 			world.meshSearches++;
-			return world.meshPath ? {incomplete: false, path: world.meshPath} : {incomplete: true};
+			world.avoided.push(options.avoidExit && encode(options.avoidExit));
+			const path = options.avoidExit ? world.otherPath : world.meshPath;
+			return path ? {incomplete: false, path} : {incomplete: true};
 		}
 	}},
 	'settings-manager': {default: {get: key => key === 'disableRoomVisuals'}},
@@ -149,10 +151,11 @@ const stubs = {
 	'role/role': {default: class {}},
 };
 stubs['utils/map'] = load('../../src/utils/map.ts', {});
+stubs['utils/creep-progress'] = load('../../src/utils/creep-progress.ts', stubs);
 load('../../src/prototype/creep.movement.ts', stubs);
 
 function setup(changes = {}) {
-	Object.assign(world, {open: false, partial: false, walledIn: false, ops: 100, searches: [], meshPath: null, meshSearches: 0}, changes);
+	Object.assign(world, {open: false, partial: false, walledIn: false, ops: 100, searches: [], meshPath: null, meshSearches: 0, otherPath: null, avoided: [], lines: [], noMemory: false}, changes);
 	globalThis.Game = {time: 1000, rooms: {}, map: {getRoomLinearDistance: () => 1}};
 
 	const creep = Object.assign(new Creep(), {
@@ -503,4 +506,112 @@ test('a scout gives up on an unreachable room and picks another one', () => {
 	for (let i = 0; i < 3 && creep.memory.scoutTarget === 'W5N5'; i++) tick(() => role.performScout(creep));
 	assert.equal(creep.memory.scoutTarget, 'W6N6');
 	assert.deepEqual(creep.memory.invalidScoutTargets, ['W5N5']);
+});
+
+// The way to W3N1 leads through the exit on the left, which does not work: the
+// creep switches between both sides of it.
+const exit = new RoomPosition(0, 10, 'W1N1');
+const otherExit = new RoomPosition(10, 0, 'W1N1');
+const farTarget = new RoomPosition(25, 25, 'W3N1');
+
+function setupFlip(changes = {}) {
+	const context = setup({meshPath: [exit, farTarget], ...changes});
+	const {creep, tick} = context;
+	creep.moveToRange = () => true;
+	creep.pos = exit;
+	context.travel = (target = farTarget) => tick(() => creep.interRoomTravel(target)).result;
+	context.flip = ticks => Array.from({length: ticks}, () => {
+		const next = creep.pos.roomName === 'W1N1' ? new RoomPosition(49, 10, 'W2N1') : exit;
+		const result = context.travel();
+		creep.pos = next;
+		return result;
+	});
+
+	return context;
+}
+
+test('a creep stuck at a border tries another route, then gives up for a while', () => {
+	const {creep, travel, flip} = setupFlip({otherPath: [otherExit, farTarget]});
+	// The first tick in W2N1 enters a new room.
+	assert.ok(flip(200).every(Boolean));
+	assert.deepEqual(world.avoided, [undefined]);
+	flip(2);
+	assert.deepEqual(world.avoided, [undefined, 'W1N1@0x10']);
+	assert.equal(creep.heapMemory._nmp.path[0], 'W1N1@10x0');
+
+	// Again one tick to enter the other room, then 200.
+	assert.ok(flip(200).every(Boolean));
+	assert.deepEqual(flip(2), [false, false]);
+	assert.equal(world.lines.length, 1);
+	assert.match(world.lines[0], /W3N1 25,25 avoided exit W1N1@0x10/);
+	assert.doesNotMatch(world.lines[0], /\bat\b/);
+
+	const searches = [world.meshSearches, world.searches.length];
+	assert.ok(!flip(490).some(Boolean));
+	assert.deepEqual([world.meshSearches, world.searches.length], searches);
+	// Another room is served at once.
+	assert.equal(travel(new RoomPosition(25, 25, 'W4N1')), true);
+	Game.time += 10;
+	assert.equal(travel(), true);
+	// The trip starts from the beginning.
+	assert.equal(world.avoided.at(-1), undefined);
+});
+
+for (const [name, changes, avoided] of [['there is no other route', {}, 'W1N1@0x10'], ['there was no route', {meshPath: null}, 'none']]) {
+	test(`a creep stuck at a border gives up right away if ${name}`, () => {
+		const {creep, flip} = setupFlip(changes);
+		// Keep the fallback going, there is no way by rooms from the other side.
+		creep.room.calculateRoomPath = () => ['W3N1'];
+		const results = flip(202);
+		// One tick to enter W2N1, then 200.
+		assert.equal(results.indexOf(false), 201);
+		assert.equal(world.lines.length, 1);
+		assert.ok(world.lines[0].endsWith('avoided exit ' + avoided));
+	});
+}
+
+test('only a new room starts the count again, tired and blind ticks do not count', () => {
+	const {creep, travel} = setupFlip();
+	const count = (ticks, roomName, changes = {}) => {
+		creep.pos = new RoomPosition(10, 10, roomName);
+		creep.fatigue = changes.fatigue ?? 0;
+		world.noMemory = changes.noMemory ?? false;
+		for (let i = 0; i < ticks; i++) travel();
+		return creep.heapMemory._travel.ticks;
+	};
+
+	assert.equal(count(50, 'W1N1'), 50);
+	assert.equal(count(1, 'W2N1'), 0);
+	assert.equal(count(10, 'W1N1'), 10);
+	assert.equal(count(10, 'W2N1'), 20);
+	assert.equal(count(10, 'W2N1', {fatigue: 2}), 20);
+	assert.equal(count(10, 'W2N1', {noMemory: true}), 20);
+
+	// Twice in the same tick counts once.
+	Game.time--;
+	assert.equal(count(1, 'W2N1'), 20);
+});
+
+test('a creep which finds the other route arrives, and its state is gone', () => {
+	const {creep, travel, flip} = setupFlip({otherPath: [otherExit, farTarget]});
+	flip(202);
+	creep.pos = new RoomPosition(25, 20, 'W3N1');
+	assert.equal(travel(), false);
+	assert.equal(creep.heapMemory._travel, undefined);
+	assert.equal(creep.heapMemory._nmp, undefined);
+	assert.equal(world.lines.length, 0);
+});
+
+test('a scout which gave up picks another room', () => {
+	const {creep, tick} = setup();
+	globalThis.Memory = {strategy: {}};
+	const {default: ScoutRole} = load('../../src/role/scout.ts', stubs);
+	const role = new ScoutRole();
+	role.getBestScoutOption = () => ({info: {roomName: 'W6N6'}});
+	creep.memory.scoutTarget = 'W5N5';
+	creep.heapMemory._givenUp = {room: 'W5N5', until: Game.time + 500};
+
+	tick(() => role.performScout(creep));
+	assert.equal(creep.memory.scoutTarget, 'W6N6');
+	assert.equal(world.searches.length + world.meshSearches, 0);
 });

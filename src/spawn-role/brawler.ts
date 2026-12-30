@@ -104,7 +104,7 @@ export default class BrawlerSpawnRole extends SpawnRole {
 			// in a different way.
 			const sourceLocation = encodePosition(pos);
 			const target = operation.getDefenseTarget(sourceLocation);
-			if (!target) continue;
+			if (!target || cache.fromHeap('unreachable:' + encodePosition(target))) continue;
 
 			const defenseTimeDiff = operation.isProfitable() ? 300 : 1500;
 			if (room.memory.recentBrawler && Game.time - (room.memory.recentBrawler[operation.name] || -10_000) < defenseTimeDiff) continue;
@@ -162,10 +162,13 @@ export default class BrawlerSpawnRole extends SpawnRole {
 			const responseType = this.getDefenseCreepSize(room, enemies);
 			if (responseType === RESPONSE_NONE) return;
 
+			const targetPos = encodePosition(new RoomPosition(24, 24, roomName));
+			if (cache.fromHeap('unreachable:' + targetPos)) return;
+
 			options.push({
 				priority: 4,
 				weight: 1,
-				targetPos: encodePosition(new RoomPosition(24, 24, roomName)),
+				targetPos,
 				responseType,
 			});
 		});
@@ -301,6 +304,7 @@ export default class BrawlerSpawnRole extends SpawnRole {
 		if (!targetRoom.needsReclaiming()) return false;
 		if (!targetRoom.isSafeForReclaiming()) return false;
 		if (!targetRoom.roomPlanner) return false;
+		if (cache.fromHeap('unreachable:' + encodePosition(targetRoom.roomPlanner.getRoomCenter()))) return false;
 
 		const remoteDefense = _.filter(Game.creepsByRole.brawler, (creep: Creep) => creep.memory.target === encodePosition(targetRoom.roomPlanner.getRoomCenter())).length;
 		if (remoteDefense > 3) return false;

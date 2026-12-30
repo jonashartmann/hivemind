@@ -21,6 +21,8 @@ class Position {
 Object.assign(globalThis, {
 	RoomPosition: Position,
 	StructureController: class {},
+	OK: 0,
+	ATTACK_POWER: 30,
 	ATTACK: 'attack',
 	RANGED_ATTACK: 'ranged_attack',
 	HEAL: 'heal',
@@ -32,6 +34,7 @@ Object.assign(globalThis, {
 		filter: (list, predicate) => list.filter(predicate),
 		size: list => list.length,
 		each: (object, iteratee) => Object.entries(object).every(([key, value]) => iteratee(value, key) !== false),
+		cloneDeep: object => structuredClone(object),
 	},
 });
 
@@ -43,12 +46,18 @@ const decodePosition = position => {
 
 let remotePath;
 const stubs = {
-	hivemind: {default: {settings: {get: () => []}, relations: {isAlly: () => false}, log: () => ({info() {}})}},
+	hivemind: {default: {settings: {get: () => []}, relations: {isAlly: () => false}, segmentMemory: {isReady: () => true}, hasIntervalPassed: (interval, time) => Game.time >= time + interval, log: () => ({info() {}})}},
 	'utils/serialization': {encodePosition, decodePosition, serializePositionPath: path => path.map(encodePosition)},
 	'utils/safe-room': {isProtectedRoom: () => false},
 	'utils/provocation': {isReservedByStrongerPlayer: () => false, mustNotProvoke: () => false},
 	'utils/container': {default: {get: () => null}},
-	'empire/remote-path-manager': {default: class {
+	'role/role': {default: class {
+		performRecycle(creep) {
+			creep.calls.push('recycle');
+			creep.heapMemory.suicideSpawn = 'spawn';
+		}
+	}},
+	'empire/remote-path-manager':{default: class {
 		getPathFor() {
 			return remotePath;
 		}
@@ -73,10 +82,13 @@ function load(path, wholeModule) {
 }
 
 stubs['utils/map'] = load('../../src/utils/map.ts', true);
+stubs['utils/cache'] = load('../../src/utils/cache.ts', true);
+stubs['utils/creep-progress'] = load('../../src/utils/creep-progress.ts', true);
 
 const Operation = load('../../src/operation/remote-mining.ts');
 const SpawnRole = load('../../src/spawn-role/brawler.ts');
 const BrawlerRole = load('../../src/role/brawler.ts');
+const ClaimerRole = load('../../src/role/claimer.ts');
 
 // Paths start at the source in W3N1 and end in our room W1N1.
 const pathFrom = y => [
@@ -138,6 +150,7 @@ function defender(start) {
 	const creep = {
 		calls,
 		pos: start,
+		heapMemory: {},
 		memory: {target: 'W3N1@9x20', pathTarget: 'W3N1@9x20', operation: 'mine:W3N1'},
 		room: {name: start.roomName, isMine: () => false, enemyCreeps: {}},
 		isPartOfTrain: () => false,
@@ -248,3 +261,105 @@ for (const [isMine, range] of [[false, 21], [true, 10]]) {
 		assert.deepEqual(creep.calls, [`range ${range} W3N1@25x25`]);
 	});
 }
+
+test('a defender stuck on the remote path switches to the nav mesh', () => {
+	remotePath = pathFrom(20);
+	const creep = defender(new Position(10, 20, 'W1N1'));
+	creep.followCachedPath = () => {};
+	const tick = () => {
+		step(creep);
+		Game.time++;
+	};
+
+	for (let i = 0; i < 199; i++) tick();
+	assert.deepEqual(creep.calls, []);
+	tick();
+	assert.deepEqual(creep.calls, ['interRoomTravel W3N1@9x20']);
+	assert.equal(creep.memory.pathTarget, undefined);
+	assert.equal(creep.memory.cachedPath, undefined);
+	assert.equal(creep.heapMemory._travel.retried, true);
+	assert.equal(creep.heapMemory._travel.avoid, undefined);
+	Game.time = 100;
+});
+
+// What interRoomTravel() does once it has given up.
+function giveUp(creep) {
+	creep.heapMemory._givenUp = {room: decodePosition(creep.memory.target).roomName, until: Game.time + 500};
+	creep.interRoomTravel = () => false;
+}
+
+test('a defender which gave up is recycled, and its target gets no defender for a while', () => {
+	const {spawnRole, getOptions} = spawnSetup({W3N1: {enemies: {safe: false, expires: 5000}}});
+	const creep = defender(new Position(10, 20, 'W1N1'));
+	delete creep.memory.pathTarget;
+	giveUp(creep);
+	step(creep);
+	assert.deepEqual(creep.calls, ['recycle']);
+	// Also on every following tick.
+	role.run(creep);
+	assert.deepEqual(creep.calls, ['recycle', 'recycle']);
+
+	// The other target still gets a defender.
+	assert.deepEqual(getOptions().map(option => option.targetPos), ['W3N1@9x30']);
+
+	Game.time += 1501;
+	assert.deepEqual(getOptions().map(option => option.targetPos), ['W3N1@9x20', 'W3N1@9x30']);
+	assert.ok(spawnRole);
+	Game.time = 100;
+});
+
+test('all parts of a train which gave up are recycled', () => {
+	const creep = defender(new Position(10, 20, 'W1N1'));
+	delete creep.memory.pathTarget;
+	const part = {calls: [], heapMemory: {}, fatigue: 0, pos: {roomName: 'W1N1', getDirectionTo: () => 1}, move() {}};
+	creep.fatigue = 0;
+	Object.assign(creep, {
+		isPartOfTrain: () => true,
+		isTrainFullySpawned: () => true,
+		isTrainHead: () => true,
+		isTrainJoined: () => true,
+		getTrainParts: () => [creep, part],
+	});
+	giveUp(creep);
+	step(creep);
+
+	assert.deepEqual([creep.calls, part.calls], [['recycle'], ['recycle']]);
+});
+
+test('a claimer which gave up is recycled', () => {
+	const claimer = new ClaimerRole();
+	claimer.combatManager = {needsToFlee: () => false};
+	const creep = defender(new Position(10, 20, 'W1N1'));
+	creep.memory = {target: 'W4N1@9x20', mission: 'reserve'};
+	giveUp(creep);
+	claimer.run(creep);
+	claimer.run(creep);
+
+	assert.deepEqual(creep.calls, ['recycle', 'recycle']);
+	assert.equal(stubs['utils/cache'].default.fromHeap('unreachable:W4N1@9x20'), true);
+});
+
+test('unreachable power rooms and rooms to reclaim get no defender', () => {
+	const cache = stubs['utils/cache'].default;
+	const spawnRole = new SpawnRole();
+	spawnRole.getDefenseCreepSize = () => 1;
+	spawnRole.navMesh = {findPath: () => ({incomplete: false})};
+	const getRoomCenter = () => new Position(25, 25, 'W5N1');
+	const room = {name: 'W1N1', getEffectiveAvailableEnergy: () => 20_000, roomPlanner: {getRoomCenter}};
+	const target = {name: 'W5N1', needsReclaiming: () => true, isSafeForReclaiming: () => true, roomPlanner: {getRoomCenter}};
+	Memory.rooms = {W6N1: {enemies: {safe: false, damage: 0, parts: {}}}};
+	Game.creepsByRole.brawler = [];
+	Memory.strategy = {power:{rooms: {W6N1: {isActive: true, spawnRooms: {W1N1: true}}}}};
+	const powerOptions = () => {
+		const options = [];
+		spawnRole.getPowerHarvestDefenseSpawnOptions(room, options);
+		return options;
+	};
+
+	assert.equal(spawnRole.canReclaimRoom(target, room), true);
+	assert.equal(powerOptions().length, 1);
+	cache.inHeap('unreachable:W5N1@25x25', 1500, () => true);
+	cache.inHeap('unreachable:W6N1@24x24', 1500, () => true);
+	assert.equal(spawnRole.canReclaimRoom(target, room), false);
+	assert.equal(powerOptions().length, 0);
+});

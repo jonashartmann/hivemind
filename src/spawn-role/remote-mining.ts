@@ -365,6 +365,8 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 		if (reservationAtArrival + maxAdditionalReservation > CONTROLLER_RESERVE_MAX) return;
 
 		const controllerPosition = roomIntel.getControllerPosition();
+		if (cache.fromHeap('unreachable:' + encodePosition(controllerPosition))) return;
+
 		options.push({
 			unitType: 'claimer',
 			priority: 3,

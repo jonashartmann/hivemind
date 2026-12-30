@@ -443,9 +443,10 @@ export default class NavMesh {
 	 *
 	 * With a room name as start all its exits can be used (own rooms with a
 	 * spawn start there). A room name as end accepts any exit into that room.
+	 * The route does not leave through the exit or portal at `avoidExit`.
 	 */
 	// eslint-disable-next-line complexity
-	findPath(start: RoomPosition | string, end: RoomPosition | string, options?: {maxPathLength?: number; allowDanger?: boolean; maxCpu?: number}): {
+	findPath(start: RoomPosition | string, end: RoomPosition | string, options?: {maxPathLength?: number; allowDanger?: boolean; maxCpu?: number; avoidExit?: RoomPosition}): {
 		path?: RoomPosition[];
 		length?: number;
 		incomplete: boolean;
@@ -481,6 +482,9 @@ export default class NavMesh {
 		this.addExitsToOpenList(startExits, openList, openListLookup, startRoom, endRoom);
 		this.addPortalsToOpenList(openList, openListLookup, startRoom, endRoom);
 
+		const {avoidExit} = options;
+		const avoidPos = avoidExit && serializeCoords(avoidExit.x, avoidExit.y);
+
 		while (openList.length > 0) {
 			if (Game.cpu.getUsed() - startTime > (options.maxCpu || 5)) {
 				// Used too much CPU for finding a path. abort.
@@ -490,6 +494,8 @@ export default class NavMesh {
 			}
 
 			const current = this.popBestCandidate(openList);
+			if (current.pos === avoidPos && current.roomName === avoidExit.roomName) continue;
+
 			const nextRoom = current.portal ? current.targetRoom : this.getAdjacentRoom(current.roomName, current.exitId);
 			const correspondingExit = current.portal ? null : this.getCorrespondingExitId(current.exitId);
 			closedList[`${current.roomName}/${current.pos}`] = true;

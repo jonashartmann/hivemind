@@ -4,6 +4,7 @@ LOOK_STRUCTURES FIND_STRUCTURES FIND_MY_CREEPS CREEP_LIFE_TIME CLAIM
 FIND_HOSTILE_STRUCTURES OK STRUCTURE_TERMINAL STRUCTURE_INVADER_CORE
 ERR_BUSY ERR_NOT_OWNER ERR_TIRED RANGED_ATTACK FIND_HOSTILE_CREEPS */
 
+import cache from 'utils/cache';
 import container from 'utils/container';
 import hivemind from 'hivemind';
 import PathManager from 'empire/remote-path-manager';
@@ -14,6 +15,7 @@ import {encodePosition, decodePosition, serializePositionPath, deserializePositi
 import {getCostMatrix} from 'utils/cost-matrix';
 import {getUsername} from 'utils/account';
 import {mustNotProvoke, isProtectedStructure} from 'utils/provocation';
+import {countTravel, hasGivenUp, retryTravel} from 'utils/creep-progress';
 import {isRoomCenter, ROOM_CENTER_RANGE} from 'utils/map';
 import SquadManager from 'manager.squad';
 
@@ -95,6 +97,12 @@ export default class BrawlerRole extends Role {
 	 *   The creep to run logic for.
 	 */
 	run(creep: BrawlerCreep) {
+		// A defender which could not get to its target.
+		if (creep.heapMemory.suicideSpawn && !creep.memory.squadName) {
+			this.performRecycle(creep);
+			return;
+		}
+
 		if (!creep.memory.initialized) {
 			this.initBrawlerState(creep);
 		}
@@ -416,7 +424,15 @@ export default class BrawlerRole extends Role {
 				});
 			}
 
-			if (!enemiesNearby && this.travelToTarget(creep, targetPosition, allowDanger)) return;
+			if (!enemiesNearby) {
+				if (this.travelToTarget(creep, targetPosition, allowDanger)) return;
+
+				if (hasGivenUp(creep, targetPosition.roomName)) {
+					// Squad units stay where they are.
+					if (!creep.memory.squadName) this.abandonTarget(creep);
+					return;
+				}
+			}
 
 			if (enemiesNearby) {
 				// Fighting takes us off the remote path, load it again afterwards.
@@ -442,6 +458,8 @@ export default class BrawlerRole extends Role {
 			const squad = this.squadManager.getSquad(creep.memory.squadName);
 			const targetPos = squad && squad.getTarget();
 			if (targetPos) {
+				if (hasGivenUp(creep, targetPos.roomName)) return;
+
 				let range = this.isPositionBlocked(targetPos) ? 3 : 0;
 				if (isRoomCenter(targetPos)) range = ROOM_CENTER_RANGE;
 				creep.whenInRange(range, targetPos, () => {
@@ -487,10 +505,29 @@ export default class BrawlerRole extends Role {
 				delete creep.memory.pathTarget;
 				creep.clearCachedPath();
 			}
-			else if (this.followRemotePath(creep, targetPosition.roomName)) return true;
+			else if (this.followRemotePath(creep, targetPosition.roomName)) {
+				// In the target room, interRoomTravel() would take us as arrived.
+				const isStuck = !creep.memory.squadName && countTravel(creep, targetPosition.roomName);
+				if (!isStuck || creep.pos.roomName === targetPosition.roomName) return true;
+
+				// The nav mesh is the other route.
+				delete creep.memory.pathTarget;
+				creep.clearCachedPath();
+				if (!creep.heapMemory._travel.retried) retryTravel(creep);
+			}
 		}
 
 		return creep.interRoomTravel(targetPosition, allowDanger);
+	}
+
+	/**
+	 * Recycles a defender which can't get to its target, with its whole train.
+	 */
+	abandonTarget(creep: BrawlerCreep) {
+		cache.inHeap('unreachable:' + creep.memory.target, 1500, () => true);
+		for (const part of creep.isPartOfTrain() ? creep.getTrainParts() : [creep]) {
+			this.performRecycle(part);
+		}
 	}
 
 	/**
