@@ -75,6 +75,7 @@ Object.assign(globalThis, {
 	_: {
 		filter: (object, predicate) => list(object).filter(predicate),
 		find: (object, predicate) => list(object).find(predicate),
+		map: (object, callback) => list(object).map(item => callback(item)),
 		size: object => list(object).length,
 	},
 });
@@ -285,4 +286,23 @@ test('an own room is left from its spawn', () => {
 
 	// Without a spawn both exits of the split room would be available.
 	assert.deepEqual(names(mesh.findPath('W2N1', 'W1N1')), ['W2N1', 'W2N2', 'W1N2', 'W1N1']);
+});
+
+test('walking to the centre of a room does not need a free centre', () => {
+	const rooms = splitRooms();
+	rooms.W2N1 = terrain([['right', 20, 25], ['top', 10, 15]], (x, y) => Math.max(Math.abs(x - 25), Math.abs(y - 25)) <= 1);
+	buildMesh(rooms);
+	Game.rooms = {};
+	Object.assign(globalThis, {OK: 0, Creep: class {}, PowerCreep: class {}});
+	load('../../src/prototype/creep.movement.ts', {
+		'utils/nav-mesh': {default: NavMesh},
+		'utils/serialization': load('../../src/utils/serialization.ts'),
+		hivemind: {default: {segmentMemory: {isReady: () => true}}},
+	});
+
+	const pos = Object.assign(new RoomPosition(25, 25, 'W1N1'), {getRangeTo: () => 10});
+	const creep = Object.assign(new Creep(), {heapMemory: {}, pos, moveToRange: () => true});
+	creep.moveUsingNavMesh(new RoomPosition(25, 25, 'W2N1'));
+
+	assert.equal(creep.heapMemory._nmp.incomplete, false);
 });
