@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import * as avoidedTargets from '../../src/utils/avoided-targets.ts';
 
 class RoomPosition {
 	constructor(x, y, roomName) {
@@ -23,14 +24,18 @@ class RoomPosition {
 }
 
 const lines = [];
-Object.assign(globalThis, {PowerCreep: class {}, FIND_CREEPS: [], FIND_STRUCTURES: []});
+const rescues = [];
+Object.assign(globalThis, {PowerCreep: class {}, FIND_CREEPS: [], FIND_STRUCTURES: [], MOVE: 'move'});
 
 function load() {
 	const source = readFileSync(new URL('../../src/utils/creep-progress.ts', import.meta.url), 'utf8');
 	const {outputText} = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021}});
 	const module = {exports: {}};
-	const hivemind = {log: (channel, room) => ({info: (...args) => lines.push([channel, room, ...args].join(' '))})};
-	new Function('require', 'module', 'exports', outputText)(() => ({default: hivemind}), module, module.exports);
+	const hivemind = {log: (channel, room) => ({
+		info: (...args) => lines.push([channel, room, ...args].join(' ')),
+		debug: (...args) => rescues.push([channel, room, ...args].join(' ')),
+	})};
+	new Function('require', 'module', 'exports', outputText)(name => (name === 'utils/avoided-targets' ? avoidedTargets : {default: hivemind}), module, module.exports);
 	return module.exports;
 }
 
@@ -47,6 +52,13 @@ function makeCreep(memory = {}, changes = {}) {
 		heapMemory: {},
 		store: {getUsedCapacity: () => creep.used},
 		getCachedPath: () => null,
+		clearCachedPath() {
+			creep.cleared = true;
+		},
+		stopNavMeshMove() {
+			creep.navStopped = true;
+		},
+		getActiveBodyparts: () => 1,
 		...changes,
 	};
 	return creep;
@@ -57,6 +69,7 @@ function run(creep, ticks, tick = () => {}) {
 	for (let i = 0; i < ticks; i++) {
 		delete creep._movementGoal;
 		delete creep._hasMoveIntent;
+		delete creep._stepAside;
 		tick(creep, i);
 		trackProgress(creep);
 		Game.time++;
@@ -186,12 +199,17 @@ test('stuck creeps are logged at 150 and 650 ticks', () => {
 	const creep = makeCreep({order: {type: 'build', target: 'site1'}}, {used: 20});
 	creep.store.energy = 20;
 
-	run(creep, 145);
+	// The role gives a new order after every rescue.
+	const work = creep => {
+		creep.memory.order = {type: 'build', target: 'site1'};
+	};
+
+	run(creep, 145, work);
 	assert.equal(lines.length, 0);
-	run(creep, 500);
+	run(creep, 500, work);
 	assert.equal(lines.length, 1);
 	Game.getObjectById = () => ({pos: pos(12, 12)});
-	run(creep, 1);
+	run(creep, 1, work);
 	assert.equal(lines.length, 2);
 
 	for (const [line, ticks] of [[lines[0], 150], [lines[1], 650]]) {
@@ -207,6 +225,110 @@ test('stuck creeps are logged at 150 and 650 ticks', () => {
 	lines.length = 0;
 	run(makeCreep(), 150, goTo(20));
 	assert.ok(lines[0].includes('goal W1N1 20,10 range 0'));
+});
+
+// Gives a creep its order again, unless the target is avoided.
+const orderUnlessAvoided = target => creep => {
+	if (!avoidedTargets.isAvoided(creep, target)) creep.memory.order = {type: 'build', target};
+};
+
+test('a creep with an order is rescued after 50 ticks', () => {
+	for (const used of [0, 50]) {
+		rescues.length = 0;
+		const creep = makeCreep({order: {type: 'build', target: 'site'}, go: {}, source: 'kept'}, {used});
+		Object.assign(creep.heapMemory, {_walk: {}, _stuckDetection: [], _pathFailure: {}});
+		run(creep, 45);
+		assert.ok(creep.memory.order);
+		run(creep, 1);
+		assert.equal(creep._stepAside, true);
+		assert.deepEqual(creep.memory, {role: 'builder', source: 'kept'});
+		assert.ok(creep.cleared && creep.navStopped);
+		assert.ok(avoidedTargets.isAvoided(creep, 'site'));
+		assert.deepEqual(Object.keys(creep.heapMemory).sort(), ['_pathFailure', 'avoidedTargets', 'progress']);
+		assert.equal(rescues.length, 1);
+		assert.equal(rescues[0], 'stuck W1N1 tester W1N1 10,10 rescued, avoiding site for 50 ticks');
+	}
+
+	const creep = makeCreep({order: {type: 'drop'}});
+	run(creep, 46);
+	assert.equal(creep.memory.order, undefined);
+	assert.equal(creep._stepAside, true);
+	assert.equal(creep.heapMemory.avoidedTargets, undefined);
+});
+
+test('without an order the kept target at the movement goal is avoided', () => {
+	Game.getObjectById = id => ({pos: pos(id === 'elsewhere' ? 30 : 20)});
+	const builder = makeCreep({buildTarget: 'site', repairTarget: 'elsewhere'});
+	run(builder, 46, goTo(20));
+	assert.equal(builder._stepAside, true);
+	assert.ok(builder.cleared && builder.navStopped);
+	assert.deepEqual(builder.memory, {role: 'builder'});
+	assert.deepEqual(Object.keys(builder.heapMemory.avoidedTargets), ['site']);
+
+	for (const [key, avoided] of [['pickupTarget', ['pile']], ['deliveryTarget', []]]) {
+		const hauler = makeCreep({role: 'hauler.relay'});
+		hauler.heapMemory[key] = 'pile';
+		run(hauler, 46, goTo(20));
+		assert.equal(hauler._stepAside, true);
+		assert.equal(hauler.heapMemory[key], undefined);
+		assert.deepEqual(Object.keys(hauler.heapMemory.avoidedTargets ?? {}), avoided);
+	}
+
+	Game.getObjectById = () => null;
+});
+
+test('a creep blocked again after stepping aside is logged at 150 ticks', () => {
+	lines.length = 0;
+	const creep = makeCreep();
+	run(creep, 50, orderUnlessAvoided('a'));
+	creep.pos = pos(11);
+	run(creep, 1, orderUnlessAvoided('b'));
+	run(creep, 99, orderUnlessAvoided('b'));
+	assert.equal(lines.length, 0);
+	run(creep, 5, orderUnlessAvoided('b'));
+	assert.equal(lines.length, 1);
+
+	lines.length = 0;
+	const unreachable = makeCreep();
+	assert.ok(run(unreachable, 150, orderUnlessAvoided('a')).stuck >= 150);
+	assert.equal(lines.length, 1);
+});
+
+test('a creep that gets its target back has 50 ticks to reach it', () => {
+	const creep = makeCreep();
+	run(creep, 50, orderUnlessAvoided('a'));
+	assert.equal(creep.memory.order, undefined);
+	while (!creep.memory.order) run(creep, 1, orderUnlessAvoided('a'));
+	// The avoid time ran out, and it got its order back this tick.
+	run(creep, 40, orderUnlessAvoided('a'));
+	assert.ok(creep.memory.order);
+	run(creep, 10, orderUnlessAvoided('a'));
+	assert.equal(creep.memory.order, undefined);
+});
+
+test('working, moving, tired and untracked creeps are not rescued', () => {
+	const order = {type: 'build', target: 'site'};
+	const cases = [
+		[{}, {used: 500}, creep => {
+			creep.used -= 5;
+		}],
+		[{}, {}, (creep, i) => {
+			creep.pos = pos(10 + (Math.floor(i / 5) % 2));
+		}],
+		[{}, {fatigue: 10}],
+		[{role: 'harvester'}, {}],
+	];
+	for (const [memory, changes, tick] of cases) {
+		const creep = makeCreep({order, ...memory}, changes);
+		const state = run(creep, 200, tick);
+		assert.equal(state?.stuck ?? 0, 0);
+		assert.equal(creep.memory.order, order);
+		assert.equal(creep.heapMemory.avoidedTargets, undefined);
+	}
+
+	// Without MOVE parts, fatigue does not wear off.
+	const broken = makeCreep({order}, {fatigue: 10, getActiveBodyparts: () => 0});
+	assert.equal(run(broken, 45).stuck, 45);
 });
 
 test('stats count stuck and idle creeps by room', () => {

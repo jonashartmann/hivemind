@@ -10,6 +10,7 @@ declare global {
 			range: number;
 		};
 		_alternatePositions?: RoomPosition[];
+		_stepAside?: boolean;
 	}
 
 	interface PowerCreep {
@@ -58,13 +59,27 @@ export default class TrafficManager {
 	manageTraffic() {
 		const powerCreeps = _.filter(Game.powerCreeps, creep => (creep.ticksToLive || 0) > 0 && creep.shard === Game.shard.name);
 
+		// Rescued creeps go first, so others don't take the free tiles around them.
+		const marked = _.filter(Game.creeps, creep => creep._stepAside);
+		// Drop their own moves first, so they can push each other.
+		for (const creep of marked) {
+			creep.cancelOrder('move');
+			delete creep._hasMoveIntent;
+		}
+
+		for (const creep of marked) {
+			// Unless an earlier one has pushed it away already.
+			if (!creep._hasMoveIntent) this.stepAside(creep);
+		}
+
 		// Move blocking creeps if necessary.
 		_.each([..._.values<Creep>(Game.creeps), ...powerCreeps], creep => {
 			if (!creep._blockingCreepMovement) return;
 			if (creep._hasMoveIntent) return;
 
 			const blockedCreep = creep._blockingCreepMovement;
-			if (blockedCreep instanceof Creep && blockedCreep.fatigue) return;
+			// A rescued creep asked before it gave up its way.
+			if (blockedCreep instanceof Creep && (blockedCreep.fatigue || blockedCreep._stepAside)) return;
 
 			this.dangerMatrix = getDangerMatrix(creep.room.name);
 
@@ -89,6 +104,27 @@ export default class TrafficManager {
 		});
 	}
 
+	/**
+	 * Replaces a creep's move with one to a neighbouring tile.
+	 */
+	stepAside(creep: Creep) {
+		if (creep.fatigue) return;
+
+		this.dangerMatrix = getDangerMatrix(creep.room.name);
+		this.setPreferredArea(creep, creep.pos, 1);
+		delete creep._alternatePositions;
+		// Creeps without a place of their own may be pushed one tile.
+		for (const other of creep.pos.findInRange(FIND_MY_CREEPS, 1)) {
+			if (!this.hasAlternatePosition(other)) this.setPreferredArea(other, other.pos, 1);
+		}
+
+		// Keeps pushed creeps from pushing this one back.
+		creep._hasMoveIntent = true;
+		const position = this.getAlternateCreepPosition(creep);
+		if (position) creep.move(creep.pos.getDirectionTo(position));
+		else delete creep._hasMoveIntent;
+	}
+
 	getAlternateCreepPosition(creep: Creep | PowerCreep): RoomPosition | null {
 		if (!creep._requestedMoveArea && !creep._alternatePositions) return null;
 
@@ -100,6 +136,8 @@ export default class TrafficManager {
 		// @todo Prefer moving onto roads / plains instead of swamps.
 		const blockingCreeps: Array<Creep | PowerCreep> = [];
 		handleMapArea(creep.pos.x, creep.pos.y, (x, y) => {
+			// Moving aside must not take a creep into another room.
+			if (x === 0 || x === 49 || y === 0 || y === 49) return null;
 			if (costMatrix.get(x, y) >= 100) return null;
 			if (creep.room.getTerrain().get(x, y) === TERRAIN_MASK_WALL) return null;
 			if (this.dangerMatrix.get(x, y) > 0) return null;

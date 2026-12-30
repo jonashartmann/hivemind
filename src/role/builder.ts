@@ -12,6 +12,7 @@ import utilities from 'utilities';
 import {throttle} from 'utils/throttle';
 import {ENEMY_STRENGTH_NONE, ENEMY_STRENGTH_NORMAL} from 'room-defense';
 import {getResourcesIn} from 'utils/store';
+import {isAvoided} from 'utils/avoided-targets';
 import {getWantedUpgradeParts, usesUpgradeBudget} from 'utils/upgrade-budget';
 
 interface RepairOrder {
@@ -104,6 +105,7 @@ export default class BuilderRole extends Role {
 		if (creep.memory.repairing) {
 			if (
 				!this.performRepair(creep)
+				&& !this.hasAvoidedWork(creep)
 				&& (creep.room.defense.getEnemyStrength() < ENEMY_STRENGTH_NORMAL || creep.room.controller?.safeMode)
 			) {
 				creep.room.memory.noBuilderNeeded = Game.time;
@@ -297,7 +299,8 @@ export default class BuilderRole extends Role {
 	calculateBuilderTarget(creep: BuilderCreep) {
 		delete creep.memory.order;
 
-		const best: any = utilities.getBestOption(this.getAvailableBuilderTargets(creep));
+		const best: any = utilities.getBestOption(this.getAvailableBuilderTargets(creep)
+			.filter(option => !isAvoided(creep, option.object.id)));
 		if (!best || best.priority <= 0) return;
 
 		delete creep.room.memory.noBuilderNeeded;
@@ -306,6 +309,14 @@ export default class BuilderRole extends Role {
 			target: best.object.id,
 			maxHealth: best.maxHealth,
 		};
+	}
+
+	/**
+	 * Checks if there is work that the creep is only leaving alone for a while.
+	 */
+	hasAvoidedWork(creep: BuilderCreep): boolean {
+		return Boolean(creep.heapMemory.avoidedTargets)
+			&& this.getAvailableBuilderTargets(creep).some(option => option.priority > 0 && isAvoided(creep, option.object.id));
 	}
 
 	/**

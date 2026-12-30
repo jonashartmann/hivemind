@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import {getEnergySourceWeight} from '../../src/utils/energy-source-weight.ts';
+import * as avoidedTargets from '../../src/utils/avoided-targets.ts';
 
 class Source {}
 class Mineral {}
@@ -67,7 +68,10 @@ function load(path, stubs = {}) {
 }
 
 const TaskProvider = load('../../src/dispatcher/task-provider.ts');
-const Dispatcher = load('../../src/dispatcher/dispatcher.ts', {utilities: {default: load('../../src/utilities.ts')}});
+const Dispatcher = load('../../src/dispatcher/dispatcher.ts', {
+	utilities: {default: load('../../src/utilities.ts')},
+	'utils/avoided-targets': avoidedTargets,
+});
 const DropSource = load('../../src/dispatcher/resource-source/drop.ts', {
 	'dispatcher/task-provider': {default: TaskProvider},
 	'room-defense': {ENEMY_STRENGTH_NONE: 0},
@@ -77,6 +81,7 @@ const DropSource = load('../../src/dispatcher/resource-source/drop.ts', {
 const ResourceSourceDispatcher = load('../../src/dispatcher/resource-source/dispatcher.ts', {
 	'dispatcher/dispatcher': {default: Dispatcher},
 	'dispatcher/resource-source/drop': {default: DropSource},
+	'utils/avoided-targets': avoidedTargets,
 });
 
 const position = (x, y) => ({

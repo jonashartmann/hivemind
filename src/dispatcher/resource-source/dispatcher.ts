@@ -1,4 +1,5 @@
 import Dispatcher from 'dispatcher/dispatcher';
+import {avoidTarget} from 'utils/avoided-targets';
 
 import ContainerSource from 'dispatcher/resource-source/container';
 import DropSource from 'dispatcher/resource-source/drop';
@@ -10,14 +11,13 @@ import OverfullExtensionSource from 'dispatcher/resource-source/overfull-extensi
 import StorageSource from 'dispatcher/resource-source/storage';
 
 // A pickup order is dropped after this many ticks without reaching a new tile,
-// and its target is then ignored for a while.
+// and its target is then avoided for a while.
 const STUCK_TICKS = 5;
 const IGNORE_TICKS = 25;
 
 declare global {
 	interface CreepHeapMemory {
 		pickupProgress?: {target: string; positions: string[]; stuck: number};
-		ignoredPickups?: Record<string, number>;
 	}
 
 	interface ResourceSourceTask extends Task {
@@ -42,15 +42,6 @@ export default class ResourceSourceDispatcher extends Dispatcher<ResourceSourceT
 		this.addProvider(new LinkSource(room));
 		this.addProvider(new OverfullExtensionSource(room));
 		this.addProvider(new StorageSource(room));
-	}
-
-	getTask(context: ResourceSourceContext, validator?: (task: ResourceSourceTask, context: ResourceSourceContext) => boolean): ResourceSourceTask {
-		const ignored = context.creep.heapMemory.ignoredPickups;
-
-		return super.getTask(context, (task, context) =>
-			!(Game.time - (ignored?.[(task as StructureSourceTask).target] ?? 0) < IGNORE_TICKS)
-			&& (!validator || validator(task, context)),
-		);
 	}
 
 	validateTask(task: ResourceSourceTask, context: ResourceSourceContext) {
@@ -84,7 +75,7 @@ export default class ResourceSourceDispatcher extends Dispatcher<ResourceSourceT
 
 		if (++progress.stuck < STUCK_TICKS) return false;
 
-		creep.heapMemory.ignoredPickups = {...creep.heapMemory.ignoredPickups, [target]: Game.time};
+		avoidTarget(creep, target, IGNORE_TICKS);
 		delete creep.heapMemory.pickupProgress;
 		return true;
 	}
