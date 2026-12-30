@@ -84,7 +84,7 @@ export default class DepositHarvesterRole extends Role {
 		creep.heapMemory.returnTravelTime = cache.inHeap('returnTravel:' + creep.memory.targetPos + ':' + creep.memory.origin, 10_000, () => {
 			const mesh = new NavMesh();
 			const targetPosition = deserializePosition(creep.memory.targetPos);
-			const path = mesh.findPath(targetPosition, new RoomPosition(25, 25, creep.memory.origin));
+			const path = mesh.findPath(targetPosition, creep.memory.origin);
 			if (path.incomplete) {
 				creep.heapMemory.returnTravelTime = Game.map.getRoomLinearDistance(creep.pos.roomName, creep.memory.origin) * 75;
 				return creep.heapMemory.returnTravelTime || 0;

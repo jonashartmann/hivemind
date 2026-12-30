@@ -427,16 +427,24 @@ export default class NavMesh {
 		return hasFreeSpace;
 	}
 
-	estimateTravelTime(startPos: RoomPosition, endPos: RoomPosition): number {
-		return cache.inHeap('travelTime:' + encodePosition(startPos) + ':' + encodePosition(endPos), 1000, () => {
-			const result = this.findPath(startPos, endPos);
+	estimateTravelTime(start: RoomPosition | string, end: RoomPosition | string): number {
+		const key = (target: RoomPosition | string) => (typeof target === 'string' ? target : encodePosition(target));
+
+		return cache.inHeap('travelTime:' + key(start) + ':' + key(end), 1000, () => {
+			const result = this.findPath(start, end);
 			if (result.incomplete) return null;
 
 			return result.length;
 		});
 	}
 
-	findPath(startPos: RoomPosition, endPos: RoomPosition, options?: {maxPathLength?: number; allowDanger?: boolean; maxCpu?: number}): {
+	/**
+	 * Finds a route between two positions or rooms.
+	 *
+	 * With a room name as start all its exits can be used (own rooms with a
+	 * spawn start there). A room name as end accepts any exit into that room.
+	 */
+	findPath(start: RoomPosition | string, end: RoomPosition | string, options?: {maxPathLength?: number; allowDanger?: boolean; maxCpu?: number}): {
 		path?: RoomPosition[];
 		length?: number;
 		incomplete: boolean;
@@ -444,8 +452,9 @@ export default class NavMesh {
 		if (!options) options = {};
 
 		const startTime = Game.cpu.getUsed();
-		const startRoom = startPos.roomName;
-		const endRoom = endPos.roomName;
+		const startRoom = typeof start === 'string' ? start : start.roomName;
+		const endRoom = typeof end === 'string' ? end : end.roomName;
+		const endPos = typeof end === 'string' ? new RoomPosition(25, 25, end) : end;
 		const openList: NavMeshPathfindingEntry[] = [];
 		const openListLookup: Record<string, boolean> = {};
 		const closedList: Record<string, boolean> = {};
@@ -456,8 +465,19 @@ export default class NavMesh {
 			};
 		}
 
-		const roomMemory = this.memory.rooms[startRoom];
-		this.addExitsToOpenList(this.getAvailableExits(startPos, startRoom), openList, openListLookup, startRoom, endRoom);
+		// Only exits which lead to the target's part of the room count as arrival.
+		const targetExits = typeof end !== 'string' && this.memory.rooms[endRoom] ? this.getTargetExits(end) : null;
+		if (targetExits?.length === 0) {
+			return {
+				incomplete: true,
+			};
+		}
+
+		const startPos = typeof start === 'string'
+			? Game.rooms[start]?.isMine() && Game.rooms[start].structuresByType[STRUCTURE_SPAWN]?.[0]?.pos
+			: start;
+		const startExits = startPos ? this.getAvailableExits(startPos, startRoom) : this.memory.rooms[startRoom].exits;
+		this.addExitsToOpenList(startExits, openList, openListLookup, startRoom, endRoom);
 		this.addPortalsToOpenList(openList, openListLookup, startRoom, endRoom);
 
 		while (openList.length > 0) {
@@ -473,9 +493,9 @@ export default class NavMesh {
 			const correspondingExit = current.portal ? null : this.getCorrespondingExitId(current.exitId);
 			closedList[`${current.roomName}/${current.pos}`] = true;
 
-			if (nextRoom === endRoom) {
+			// The mesh does not know which region a portal leads to.
+			if (nextRoom === endRoom && (current.portal || !targetExits || targetExits.includes(correspondingExit))) {
 				// @todo There might be shorter paths to the actual endPosition.
-				// @todo Check if we came out in the correct region.
 
 				// Alright, we arrived! Get final path.
 				return {
@@ -503,11 +523,13 @@ export default class NavMesh {
 
 				closedList[`${nextRoom}/${exitPos}`] = true;
 			}
-			else if (roomMemory.exits[correspondingExit]) {
-				const exitPos = roomMemory.exits[correspondingExit].center;
-				if (closedList[`${nextRoom}/${exitPos}`]) continue;
+			else {
+				const entry = roomMemory.exits.find(exit => exit.id === correspondingExit);
+				if (entry) {
+					if (closedList[`${nextRoom}/${entry.center}`]) continue;
 
-				closedList[`${nextRoom}/${exitPos}`] = true;
+					closedList[`${nextRoom}/${entry.center}`] = true;
+				}
 			}
 
 			if (hivemind.segmentMemory.isReady()) {
@@ -542,16 +564,8 @@ export default class NavMesh {
 					portal: false,
 				};
 
-				if (nextRoom === endRoom) {
-					item.pos = serializeCoords(endPos.x, endPos.y);
-					item.heuristic = 0;
-					item.pathLength = current.pathLength + (costMultiplier * (current.portal ? 25 : roomMemory.paths[correspondingExit][0]));
-					item.totalSteps = current.totalSteps + (current.portal ? 25 : roomMemory.paths[correspondingExit][0]);
-				}
-
 				openList.push(item);
 				openListLookup[`${nextRoom}/${exit.center}`] = true;
-				openListLookup[`${nextRoom}/${item.pos}`] = true;
 			}
 
 			for (const portal of roomMemory.portals || []) {
@@ -570,11 +584,6 @@ export default class NavMesh {
 					portal: true,
 					targetRoom: portal.room,
 				};
-
-				if (nextRoom === endRoom) {
-					item.pos = serializeCoords(endPos.x, endPos.y);
-					item.heuristic = 0;
-				}
 
 				openList.push(item);
 				openListLookup[`${nextRoom}/${item.pos}`] = true;
@@ -595,25 +604,47 @@ export default class NavMesh {
 		const roomMemory = this.memory.rooms[roomName];
 		if (!roomMemory.regions) return roomMemory.exits;
 
-		const costMatrix = getCostMatrix(roomName, {ignoreMilitary: true});
-		for (const region of roomMemory.regions) {
-			// Check if we can reach region center.
+		return this.getReachableExits(startPos);
+	}
+
+	getTargetExits(position: RoomPosition): number[] {
+		return cache.inHeap('navTargetExits:' + encodePosition(position), 1000, () => this.getReachableExits(position).map(exit => exit.id));
+	}
+
+	/**
+	 * Gets the exits which can be reached from a position inside its room.
+	 */
+	getReachableExits(position: RoomPosition): Array<{
+		id: number;
+		center: number;
+	}> {
+		const {roomName} = position;
+		const roomMemory = this.memory.rooms[roomName];
+		// Without regions all exits are connected, so checking one is enough.
+		const regions = roomMemory.regions || roomMemory.exits.slice(0, 1).map(exit => ({
+			center: exit.center,
+			exits: roomMemory.exits.map(other => other.id),
+		}));
+
+		// Targets next to source keepers are reachable, too.
+		const costMatrix = getCostMatrix(roomName, {ignoreMilitary: true, allowDanger: true});
+		const exitIds: number[] = [];
+		for (const region of regions) {
+			// Search outwards, the position itself might be blocked (source, controller).
 			const result = PathFinder.search(
-				startPos,
-				deserializePosition(region.center, roomName),
+				position,
+				{pos: deserializePosition(region.center, roomName), range: 1},
 				{
 					roomCallback: () => costMatrix,
 					maxRooms: 1,
+					maxOps: 5000,
 				},
 			);
 
-			if (result.incomplete) continue;
-
-			// Exits for this region are available.
-			return _.filter(roomMemory.exits, exit => region.exits.includes(exit.id));
+			if (!result.incomplete) exitIds.push(...region.exits);
 		}
 
-		return [];
+		return roomMemory.exits.filter(exit => exitIds.includes(exit.id));
 	}
 
 	getAvailableExitsCorrespondingTo(roomName: string, exitId: number | null, isPortal: boolean): Array<{
@@ -798,7 +829,7 @@ export default class NavMesh {
 
 	getRoomDistance(room1: string, room2: string): number {
 		const route = cache.inHeap('roomDistanceRoute:' + room1 + '.' + room2, 1000, () => {
-			return this.findPath(new RoomPosition(25, 25, room1), new RoomPosition(25, 25, room2), {maxPathLength: 700});
+			return this.findPath(room1, room2, {maxPathLength: 700});
 		});
 		const roomLinearDistance = Game.map.getRoomLinearDistance(room1, room2);
 		if (route.incomplete) return roomLinearDistance;

@@ -440,7 +440,7 @@ export default class InterShardProcess extends Process {
 			if (room.getEffectiveAvailableEnergy() < 30_000) continue;
 			if (Game.map.getRoomLinearDistance(room.name, targetRoom) > 7) continue;
 
-			const path = this.navMesh.findPath(new RoomPosition(25, 25, room.name), new RoomPosition(25, 25, targetRoom), {maxPathLength: 350});
+			const path = this.navMesh.findPath(room.name, targetRoom, {maxPathLength: 350});
 			if (!path || path.incomplete) continue;
 
 			if (!bestRoom || bestLength > path.path.length) {
@@ -496,7 +496,7 @@ export default class InterShardProcess extends Process {
 
 					// Console.log('Checking if we can reach ' + roomName + ' from portal at ' + portalPosition + '...');
 
-					const path = this.navMesh.findPath(portalPosition, new RoomPosition(25, 25, roomName), {maxPathLength: 700});
+					const path = this.navMesh.findPath(portalPosition, roomName, {maxPathLength: 700});
 					// Console.log(path.incomplete ? 'incomplete' : path.path.length);
 					if (!path || path.incomplete) return;
 

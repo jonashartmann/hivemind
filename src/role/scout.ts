@@ -250,7 +250,7 @@ export default class ScoutRole extends Role {
 
 	hasRoomPath(creep: Creep, destination: string): boolean {
 		return cache.inObject(accessibilityCache, creep.pos.roomName + '/' + destination, 5000, () => {
-			const path = container.get('NavMesh').findPath(creep.pos, new RoomPosition(25, 25, destination));
+			const path = container.get('NavMesh').findPath(creep.pos, destination);
 			if (!path.incomplete) return true;
 
 			return false;

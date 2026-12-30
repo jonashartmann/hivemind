@@ -103,10 +103,9 @@ export default class PowerHarvesterSpawnRole extends SpawnRole {
 		if (!Game.rooms[sourceRoom].isMine()) return null;
 
 		const sourcePos = Game.rooms[sourceRoom].roomPlanner.getRoomCenter();
-		const targetPos = new RoomPosition(25, 25, targetRoom);
 
 		const mesh = new NavMesh();
-		return mesh.estimateTravelTime(sourcePos, targetPos);
+		return mesh.estimateTravelTime(sourcePos, targetRoom);
 	}
 
 	/**

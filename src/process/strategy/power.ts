@@ -181,7 +181,7 @@ export default class PowerMiningProcess extends Process {
 			if (Game.map.getRoomLinearDistance(roomName, room.name) > maxDistance) continue;
 
 			// @todo Use actual position of power cache.
-			const roomRoute = this.mesh.findPath(new RoomPosition(25, 25, room.name), new RoomPosition(25, 25, roomName));
+			const roomRoute = this.mesh.findPath(room.name, roomName);
 			if (roomRoute.incomplete || roomRoute.path.length > 2 * maxDistance) continue;
 
 			hivemind.log('strategy').debug('Could spawn creeps in', room.name, 'with distance', roomRoute.path.length);

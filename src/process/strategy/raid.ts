@@ -422,11 +422,7 @@ function getTargetRoomDanger(room: Room, creeps: Creep[]): string | null {
 
 function findRaidPath(fromRoom: string, toRoom: string) {
 	// Raiding creeps move with `allowDanger`.
-	return cache.inHeap('raidPath:' + toRoom + ':' + fromRoom, 1000, () => container.get('NavMesh').findPath(
-		new RoomPosition(25, 25, fromRoom),
-		new RoomPosition(25, 25, toRoom),
-		{allowDanger: true, maxPathLength: MAX_PATH_LENGTH},
-	));
+	return cache.inHeap('raidPath:' + toRoom + ':' + fromRoom, 1000, () => container.get('NavMesh').findPath(fromRoom, toRoom, {allowDanger: true, maxPathLength: MAX_PATH_LENGTH}));
 }
 
 function isBlockedRoom(roomName: string): boolean {
