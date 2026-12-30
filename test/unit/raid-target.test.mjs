@@ -88,10 +88,10 @@ let cpuAverage = 10;
 let paths = {};
 const navMesh = {
 	findPath(start, end) {
-		const path = paths[start.roomName + '>' + end.roomName];
+		const path = paths[start + '>' + end];
 		if (!path) return {incomplete: true};
 
-		return {incomplete: false, length: path.length, path: [start.roomName, ...path.via ?? [], end.roomName].map(roomName => ({roomName}))};
+		return {incomplete: false, length: path.length, path: [start, ...path.via ?? [], end].map(roomName => ({roomName}))};
 	},
 };
 

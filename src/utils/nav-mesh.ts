@@ -444,6 +444,7 @@ export default class NavMesh {
 	 * With a room name as start all its exits can be used (own rooms with a
 	 * spawn start there). A room name as end accepts any exit into that room.
 	 */
+	// eslint-disable-next-line complexity
 	findPath(start: RoomPosition | string, end: RoomPosition | string, options?: {maxPathLength?: number; allowDanger?: boolean; maxCpu?: number}): {
 		path?: RoomPosition[];
 		length?: number;
