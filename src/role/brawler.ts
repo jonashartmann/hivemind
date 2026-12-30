@@ -428,9 +428,13 @@ export default class BrawlerRole extends Role {
 				if (this.travelToTarget(creep, targetPosition, allowDanger)) return;
 
 				if (hasGivenUp(creep, targetPosition.roomName)) {
+					if (!creep.memory.squadName) {
+						this.abandonTarget(creep);
+						return;
+					}
+
 					// Squad units stay where they are.
-					if (!creep.memory.squadName) this.abandonTarget(creep);
-					return;
+					if (creep.pos.roomName !== targetPosition.roomName) return;
 				}
 			}
 
@@ -458,7 +462,7 @@ export default class BrawlerRole extends Role {
 			const squad = this.squadManager.getSquad(creep.memory.squadName);
 			const targetPos = squad && squad.getTarget();
 			if (targetPos) {
-				if (hasGivenUp(creep, targetPos.roomName)) return;
+				if (creep.pos.roomName !== targetPos.roomName && hasGivenUp(creep, targetPos.roomName)) return;
 
 				let range = this.isPositionBlocked(targetPos) ? 3 : 0;
 				if (isRoomCenter(targetPos)) range = ROOM_CENTER_RANGE;
