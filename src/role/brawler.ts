@@ -484,7 +484,7 @@ export default class BrawlerRole extends Role {
 				delete creep.memory.pathTarget;
 				creep.clearCachedPath();
 			}
-			else if (this.followRemotePath(creep)) return true;
+			else if (this.followRemotePath(creep, targetPosition.roomName)) return true;
 		}
 
 		return creep.interRoomTravel(targetPosition, allowDanger);
@@ -494,12 +494,26 @@ export default class BrawlerRole extends Role {
 	 * Follows the remote mining path toward the source.
 	 *
 	 * @return {boolean}
-	 *   False if there is no path through the current room, or it is used up.
+	 *   False if there is no path through the current room, it is used up, or we
+	 *   are past the target room.
 	 */
-	followRemotePath(creep: BrawlerCreep): boolean {
+	followRemotePath(creep: BrawlerCreep, targetRoom: string): boolean {
 		const isLoaded = creep.memory.cachedPath?.isRemotePath;
 		const path = isLoaded ? creep.getCachedPath() : new PathManager().getPathFor(decodePosition(creep.memory.pathTarget));
-		if (!path?.some(pos => pos.roomName === creep.pos.roomName)) return false;
+		const rooms = path?.map(pos => pos.roomName) || [];
+		// Order from our room to the source, as the cached path already is.
+		if (!isLoaded) rooms.reverse();
+		const index = rooms.indexOf(creep.pos.roomName);
+		if (index === -1) return false;
+
+		// Past the target room, e.g. after kiting. Give up on the path, or it would
+		// lead us out again as soon as we're back.
+		const targetIndex = rooms.lastIndexOf(targetRoom);
+		if (targetIndex !== -1 && index > targetIndex) {
+			delete creep.memory.pathTarget;
+			creep.clearCachedPath();
+			return false;
+		}
 
 		if (!isLoaded) {
 			creep.setCachedPath(serializePositionPath(path), true);

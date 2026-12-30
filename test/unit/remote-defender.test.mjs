@@ -217,6 +217,26 @@ test('without a path, a defender travels to its target position', () => {
 	assert.deepEqual(creep.calls, ['interRoomTravel W3N1@9x20']);
 });
 
+for (const isLoaded of [false, true]) {
+	test(`a defender past the target room turns back, path loaded: ${isLoaded}`, () => {
+		remotePath = pathFrom(20);
+		const creep = defender(new Position(10, 20, 'W1N1'));
+		creep.memory.target = 'W2N1@11x20';
+		if (isLoaded) step(creep);
+		// Pushed across the exit while kiting.
+		creep.pos = new Position(12, 20, 'W3N1');
+		creep.calls.length = 0;
+		step(creep);
+		assert.deepEqual(creep.calls, ['interRoomTravel W2N1@11x20']);
+
+		// Back at the border of the target room, the path may not lead it out again.
+		creep.pos = new Position(1, 20, 'W2N1');
+		creep.calls.length = 0;
+		step(creep);
+		assert.deepEqual(creep.calls, ['range 3 W2N1@11x20']);
+	});
+}
+
 for (const [isMine, range] of [[false, 21], [true, 10]]) {
 	test(`another brawler waits within range ${range} of the center, own room: ${isMine}`, () => {
 		const creep = defender(new Position(10, 20, 'W3N1'));
