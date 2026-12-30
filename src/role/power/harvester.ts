@@ -87,7 +87,7 @@ export default class PowerHarvesterRole extends Role {
 
 		// @todo Move out of the way (use flee), but escort haulers back home.
 		const center = new RoomPosition(25, 25, creep.pos.roomName);
-		creep.whenInRange(creep.room.isMine() ? 5 : ROOM_CENTER_RANGE, center, () => {});
+		creep.whenInRange(creep.room.isMine() ? 5 : ROOM_CENTER_RANGE, center, () => null);
 	}
 
 	attackNearby(creep: PowerHarvesterCreep) {

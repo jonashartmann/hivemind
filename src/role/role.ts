@@ -86,7 +86,7 @@ export default class Role {
 			}
 		}
 		else {
-			creep.whenInRange(ROOM_CENTER_RANGE, new RoomPosition(25, 25, creep.memory.singleRoom), () => {});
+			creep.whenInRange(ROOM_CENTER_RANGE, new RoomPosition(25, 25, creep.memory.singleRoom), () => null);
 			return true;
 		}
 

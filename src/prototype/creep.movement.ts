@@ -1225,7 +1225,7 @@ Creep.prototype.moveUsingNavMesh = function (this: Creep | PowerCreep, targetPos
 		}
 
 		const newPos = decodePosition(this.heapMemory._nmp.path[this.heapMemory._nmpi + 1]);
-		const moveResult = this.moveToRange(newPos, getWaypointRange(this, this.heapMemory._nmpi + 1, newPos), options);
+		const moveResult = this.moveToRange(newPos, getWaypointRange(this, (this.heapMemory._nmpi as number) + 1, newPos), options);
 		if (moveResult) {
 			this.heapMemory._nmpi++;
 		}
