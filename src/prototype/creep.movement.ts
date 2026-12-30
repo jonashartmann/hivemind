@@ -1252,7 +1252,9 @@ function initNavMemory(creep: Creep | PowerCreep, targetPos: RoomPosition, optio
 	}
 
 	const mesh = new NavMesh();
-	const path = mesh.findPath(creep.pos, targetPos, options);
+	// The room centre stands for "anywhere in this room".
+	const isRoomCenter = targetPos.x === 25 && targetPos.y === 25;
+	const path = mesh.findPath(creep.pos, isRoomCenter ? targetPos.roomName : targetPos, options);
 	creep.heapMemory._meshFailures = rememberRouteSearch(pos, !path.incomplete, creep.heapMemory._meshFailures);
 	creep.heapMemory._nmp = {
 		incomplete: path.incomplete,

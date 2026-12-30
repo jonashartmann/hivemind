@@ -259,7 +259,7 @@ function findRooms(rooms, allowDanger) {
 	Memory.rooms = {};
 	Memory.nav = {rooms};
 	Game.map = {getRoomLinearDistance: () => 1};
-	const result = new NavMesh().findPath(new RoomPosition(25, 25, 'W1N1'), new RoomPosition(25, 25, 'W2N2'), {allowDanger});
+	const result = new NavMesh().findPath('W1N1', 'W2N2', {allowDanger});
 	assert.equal(result.incomplete, false);
 	return result.path.map(position => position.roomName);
 }

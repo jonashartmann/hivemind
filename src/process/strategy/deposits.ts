@@ -107,7 +107,7 @@ export default class DepositMiningProcess extends Process {
 			if (Game.map.getRoomLinearDistance(targetRoom, room.name) > hivemind.settings.get('maxRangeForDepositMining')) continue;
 
 			// @todo Use actual position of power cache.
-			const roomRoute = this.mesh.findPath(new RoomPosition(25, 25, room.name), new RoomPosition(25, 25, targetRoom));
+			const roomRoute = this.mesh.findPath(room.name, targetRoom);
 			if (roomRoute.incomplete || roomRoute.path.length > 3 * hivemind.settings.get('maxRangeForDepositMining')) continue;
 
 			hivemind.log('strategy').debug('Could spawn creeps in', room.name, 'with distance', roomRoute.path.length);

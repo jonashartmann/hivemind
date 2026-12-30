@@ -115,7 +115,7 @@ export default class ReclaimSpawnRole extends SpawnRole {
 				console.log('Checking if we can reach ' + shardName + '/' + roomName + ' from portal at ' + portalPosition + '...');
 
 				if (!this.navMesh) this.navMesh = new NavMesh();
-				const path = this.navMesh.findPath(portalPosition, new RoomPosition(25, 25, this.room.name), {maxPathLength: 700});
+				const path = this.navMesh.findPath(portalPosition, this.room.name, {maxPathLength: 700});
 				console.log(path.incomplete ? 'incomplete' : path.path.length);
 				if (!path || path.incomplete) return;
 

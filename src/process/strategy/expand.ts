@@ -464,7 +464,7 @@ export default class ExpandProcess extends Process {
 			if (room.name === info.spawnRoom || room.name === info.roomName) continue;
 			if (room.getEffectiveAvailableEnergy() < 50_000) continue;
 
-			const path = cache.inHeap('spawnAssistPath:' + info.roomName + ':' + room.name, 2000, () => this.navMesh.findPath(new RoomPosition(25, 25, room.name), new RoomPosition(25, 25, info.roomName), {maxPathLength: 700}));
+			const path = cache.inHeap(`spawnAssistPath:${info.roomName}:${String(room.name)}`, 2000, () => this.navMesh.findPath(room.name, info.roomName, {maxPathLength: 700}));
 			if (!path || path.incomplete) continue;
 
 			const squadName = 'expandSupport.' + info.roomName + '.' + room.name;
@@ -594,7 +594,7 @@ export default class ExpandProcess extends Process {
 
 		const originRoom = Game.rooms[info.spawnRoom];
 		if (originRoom) {
-			const path = this.navMesh.findPath(new RoomPosition(25, 25, originRoom.name), new RoomPosition(25, 25, info.roomName), {maxPathLength: 500});
+			const path = this.navMesh.findPath(originRoom.name, info.roomName, {maxPathLength: 500});
 			if (!path || path.incomplete) {
 				// Path is too long, claimers might not even reach.
 				if (!this.memory.pathBlocked) {
@@ -638,7 +638,7 @@ export default class ExpandProcess extends Process {
 			if (room.name === targetRoom) continue;
 			if ((room.structuresByType[STRUCTURE_SPAWN] || []).length === 0) continue;
 
-			const path = cache.inHeap('spawnPath:' + targetRoom + ':' + room.name, 1000, () => this.navMesh.findPath(new RoomPosition(25, 25, room.name), new RoomPosition(25, 25, targetRoom), {maxPathLength: 500}));
+			const path = cache.inHeap(`spawnPath:${targetRoom}:${String(room.name)}`, 1000, () => this.navMesh.findPath(room.name, targetRoom, {maxPathLength: 500}));
 			if (!path || path.incomplete) continue;
 
 			if (!bestRoom || bestLength > path.path.length) {
