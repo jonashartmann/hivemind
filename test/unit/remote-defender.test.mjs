@@ -64,13 +64,15 @@ const stubs = {
 	}},
 };
 
-function load(path) {
+function load(path, wholeModule) {
 	const source = readFileSync(new URL(path, import.meta.url), 'utf8');
 	const {outputText} = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020}});
 	const module = {exports: {}};
 	new Function('require', 'module', 'exports', outputText)(name => stubs[name] ?? {default: class {}}, module, module.exports);
-	return module.exports.default;
+	return wholeModule ? module.exports : module.exports.default;
 }
+
+stubs['utils/map'] = load('../../src/utils/map.ts', true);
 
 const Operation = load('../../src/operation/remote-mining.ts');
 const SpawnRole = load('../../src/spawn-role/brawler.ts');

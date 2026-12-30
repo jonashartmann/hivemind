@@ -6,6 +6,8 @@
 //   move on normally once it gets a target it can reach.
 // - brawler: the bot's own defender, sent to a source in a room that walls split in two and whose center
 //   is blocked. It has to damage the hostile creep next to the source.
+// - visitor: travels to the center of the split room. No tile within range 15 of it is free, and it has to get
+//   there without a single failed path search.
 // Limits are in ticks and path searches, so the result does not depend on how busy the machine is.
 // Usage: node movement.js   (build first: npm run build in the repo root)
 const fs = require('fs');
@@ -16,11 +18,11 @@ const HOME = 'W0N1'; // the bot's room, it leaves the test room alone
 const ROOM = 'W0N2';
 const NEXT_ROOM = 'W1N2';
 const SPLIT_ROOM = 'W2N2';
-const SOURCE = {x: 10, y: 40}; // in the southern half of the split room
+const SOURCE = {x: 10, y: 44}; // in the southern half of the split room
 const BRAWLER_LIMIT = 90;
 const TRAPPED_TICKS = 100;
 const MAX_FAILED_SEARCHES = 8;
-const LIMITS = {walker: 90, pusher: 40, traveller: 100, trapped: TRAPPED_TICKS + 30};
+const LIMITS = {walker: 90, pusher: 40, traveller: 100, visitor: 60, trapped: TRAPPED_TICKS + 30};
 const MAX_TICKS = Math.max(...Object.values(LIMITS), BRAWLER_LIMIT) + 1;
 process.chdir(__dirname);
 
@@ -32,9 +34,9 @@ const getFreePort = () => new Promise(resolve => {
 // Runs inside the game. The creeps' role is unknown to the bot, so only this code moves them. It is hooked in before the
 // bot runs its creeps, so the bot's traffic manager still resolves jams at the end of the tick.
 const drive = `(() => {
-	const {walker, pusher, blocker, traveller, trapped} = Game.creeps;
-	if (!walker || !pusher || !blocker || !traveller || !trapped) return;
-	const result = Memory.movement = Memory.movement || {start: Game.time, done: {}, failedSearches: 0};
+	const {walker, pusher, blocker, traveller, trapped, visitor} = Game.creeps;
+	if (!walker || !pusher || !blocker || !traveller || !trapped || !visitor) return;
+	const result = Memory.movement = Memory.movement || {start: Game.time, done: {}, failedSearches: 0, visitorFailedSearches: 0};
 	const ticks = Game.time - result.start;
 	const at = (x, y, room = '${ROOM}') => new RoomPosition(x, y, room);
 	const arrive = (creep, target) => {
@@ -47,6 +49,14 @@ const drive = `(() => {
 	blocker.whenInRange(1, at(25, 40), () => {});
 	if (!traveller.interRoomTravel(at(25, 25, '${NEXT_ROOM}')) && traveller.pos.roomName === '${NEXT_ROOM}') {
 		result.done.traveller = result.done.traveller || ticks;
+	}
+
+	if (!result.done.visitor) {
+		if (!visitor.interRoomTravel(at(25, 25, '${SPLIT_ROOM}')) && visitor.pos.roomName === '${SPLIT_ROOM}') {
+			result.done.visitor = ticks;
+		}
+		const search = visitor.heapMemory._lastSearch;
+		if (search && search.time === Game.time && search.incomplete) result.visitorFailedSearches++;
 	}
 
 	if (ticks < ${TRAPPED_TICKS}) {
@@ -84,14 +94,14 @@ const buildRoom = terrain => {
 const buildNextRoom = terrain => {
 	fill(terrain, 1, 1, 48, 48, 'plain');
 	fill(terrain, 49, 20, 49, 30, 'plain');
-	fill(terrain, 0, 35, 0, 40, 'plain'); // the exit to the split room
+	fill(terrain, 0, 42, 0, 47, 'plain'); // the exit to the split room
 };
 
 const buildSplitRoom = terrain => {
 	fill(terrain, 0, 0, 49, 49, 'wall');
 	fill(terrain, 1, 1, 48, 48, 'plain');
-	fill(terrain, 1, 22, 48, 27, 'wall'); // splits the room and blocks its center
-	fill(terrain, 49, 35, 49, 40, 'plain'); // only the southern half has an exit
+	fill(terrain, 1, 10, 48, 40, 'wall'); // splits the room, nothing within range 15 of its center is free
+	fill(terrain, 49, 42, 49, 47, 'plain'); // only the southern half has an exit
 	terrain.set(SOURCE.x, SOURCE.y, 'wall');
 };
 
@@ -127,13 +137,14 @@ const buildSplitRoom = terrain => {
 			await addCreep(ROOM, x, y, bot.id, name, ['move']);
 		}
 
+		await addCreep(NEXT_ROOM, 25, 44, bot.id, 'visitor', ['move']);
 		await server.world.addRoomObject(SPLIT_ROOM, 'source', SOURCE.x, SOURCE.y, {energy: 1500, energyCapacity: 1500, ticksToRegeneration: 300});
 		await addCreep(NEXT_ROOM, 25, 10, bot.id, 'brawler', ['move', 'attack']);
 		// An invader without move parts stays where it is.
 		await addCreep(SPLIT_ROOM, SOURCE.x + 1, SOURCE.y, '2', 'invader', ['tough', 'tough', 'tough', 'tough', 'tough']);
 		const brawler = {role: 'brawler', target: `${SPLIT_ROOM}@${SOURCE.x}x${SOURCE.y}`, operation: 'mine:' + SPLIT_ROOM};
 		// A creep without a role would become a brawler or scout.
-		await env.set(env.keys.MEMORY + bot.id, JSON.stringify({creeps: {...Object.fromEntries(Object.keys(starts).map(name => [name, {role: 'movementTest'}])), brawler}}));
+		await env.set(env.keys.MEMORY + bot.id, JSON.stringify({creeps: {...Object.fromEntries([...Object.keys(starts), 'visitor'].map(name => [name, {role: 'movementTest'}])), brawler}}));
 		await server.start();
 
 		let result;
@@ -146,10 +157,10 @@ const buildSplitRoom = terrain => {
 			if (brawlerTicks && Object.keys(result?.done || {}).length === Object.keys(LIMITS).length) break;
 		}
 
-		const {done = {}, failedSearches} = result || {};
+		const {done = {}, failedSearches, visitorFailedSearches} = result || {};
 		if (brawlerTicks) done.brawler = brawlerTicks;
 		// Must not start with {"ticks": tooling reads that line as the baseline result.
-		console.log(JSON.stringify({scenario: 'movement', arrived: done, failedSearches, errors: errors.length}));
+		console.log(JSON.stringify({scenario: 'movement', arrived: done, failedSearches, visitorFailedSearches, errors: errors.length}));
 
 		const fails = [];
 		if (errors.length > 0) fails.push(`${errors.length} errors, first: ${errors[0]}`);
@@ -159,6 +170,7 @@ const buildSplitRoom = terrain => {
 		}
 		if (!(failedSearches > 0)) fails.push('trapped never searched for a path');
 		if (failedSearches > MAX_FAILED_SEARCHES) fails.push(`trapped searched ${failedSearches} times in ${TRAPPED_TICKS} ticks, limit ${MAX_FAILED_SEARCHES}`);
+		if (visitorFailedSearches !== 0) fails.push(`visitor had ${visitorFailedSearches} failed path searches`);
 		for (const f of fails) console.error('FAIL', f);
 		exitCode = fails.length > 0 ? 1 : 0;
 	}

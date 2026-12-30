@@ -7,6 +7,7 @@ import Role from 'role/role';
 import RoomStatus from 'room/room-status';
 import {encodePosition, decodePosition} from 'utils/serialization';
 import {getRoomIntel} from 'room-intel';
+import {ROOM_CENTER_RANGE} from 'utils/map';
 
 declare global {
 	interface ScoutCreep extends Creep {
@@ -92,7 +93,7 @@ export default class ScoutRole extends Role {
 
 		if (!creep.memory.scoutTarget) {
 			// Just stand around somewhere.
-			creep.whenInRange(3, new RoomPosition(25, 25, creep.pos.roomName), () => {});
+			creep.whenInRange(creep.room.isMine() ? 3 : ROOM_CENTER_RANGE, new RoomPosition(25, 25, creep.pos.roomName), () => null);
 
 			return;
 		}
@@ -105,7 +106,7 @@ export default class ScoutRole extends Role {
 
 		if (!creep.memory.scoutTarget) {
 			// Just stand around somewhere.
-			creep.whenInRange(3, new RoomPosition(25, 25, creep.pos.roomName), () => {});
+			creep.whenInRange(creep.room.isMine() ? 3 : ROOM_CENTER_RANGE, new RoomPosition(25, 25, creep.pos.roomName), () => null);
 
 			return;
 		}

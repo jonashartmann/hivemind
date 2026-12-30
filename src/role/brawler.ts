@@ -14,6 +14,7 @@ import {encodePosition, decodePosition, serializePositionPath, deserializePositi
 import {getCostMatrix} from 'utils/cost-matrix';
 import {getUsername} from 'utils/account';
 import {mustNotProvoke, isProtectedStructure} from 'utils/provocation';
+import {isRoomCenter, ROOM_CENTER_RANGE} from 'utils/map';
 import SquadManager from 'manager.squad';
 
 interface ControllerTargetOption extends WeightedOption {
@@ -441,7 +442,9 @@ export default class BrawlerRole extends Role {
 			const squad = this.squadManager.getSquad(creep.memory.squadName);
 			const targetPos = squad && squad.getTarget();
 			if (targetPos) {
-				creep.whenInRange(this.isPositionBlocked(targetPos) ? 3 : 0, targetPos, () => {
+				let range = this.isPositionBlocked(targetPos) ? 3 : 0;
+				if (isRoomCenter(targetPos)) range = ROOM_CENTER_RANGE;
+				creep.whenInRange(range, targetPos, () => {
 					const structures = targetPos.lookFor(LOOK_STRUCTURES);
 					if (_.some(structures, s => s.structureType === STRUCTURE_PORTAL)) {
 						creep.move(creep.pos.getDirectionTo(targetPos));
@@ -540,9 +543,7 @@ export default class BrawlerRole extends Role {
 			return;
 		}
 
-		// Range 21 covers all tiles away from the border, so it can be reached even
-		// if the center is blocked.
-		creep.whenInRange(creep.room.isMine() ? 10 : 21, new RoomPosition(25, 25, creep.pos.roomName), () => null);
+		creep.whenInRange(creep.room.isMine() ? 10 : ROOM_CENTER_RANGE, new RoomPosition(25, 25, creep.pos.roomName), () => null);
 	}
 
 	isPositionBlocked(position: RoomPosition): boolean {

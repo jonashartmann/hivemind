@@ -2,6 +2,7 @@
 
 import {ENEMY_STRENGTH_NONE} from 'room-defense';
 import {getDangerMatrix} from 'utils/cost-matrix';
+import {ROOM_CENTER_RANGE} from 'utils/map';
 
 declare global {
 	interface CreepMemory {
@@ -85,7 +86,7 @@ export default class Role {
 			}
 		}
 		else {
-			creep.whenInRange(10, new RoomPosition(25, 25, creep.memory.singleRoom), () => {});
+			creep.whenInRange(ROOM_CENTER_RANGE, new RoomPosition(25, 25, creep.memory.singleRoom), () => null);
 			return true;
 		}
 

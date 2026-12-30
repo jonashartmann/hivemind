@@ -8,7 +8,7 @@ import NavMesh from 'utils/nav-mesh';
 import settings from 'settings-manager';
 import utilities from 'utilities';
 import {encodePosition, decodePosition, serializePositionPath, deserializePositionPath} from 'utils/serialization';
-import {handleMapArea} from 'utils/map';
+import {handleMapArea, isRoomCenter, ROOM_CENTER_RANGE} from 'utils/map';
 import type {GetPathOptions} from 'utilities';
 
 declare global {
@@ -1099,8 +1099,8 @@ Creep.prototype.moveToRoom = function (this: Creep | PowerCreep, roomName, allow
 
 	// Move to next room.
 	const target = new RoomPosition(25, 25, this.heapMemory._mtrNextRoom);
-	if (this.pos.getRangeTo(target) > 15) {
-		return this.moveToRange(target, 15, {allowDanger});
+	if (this.pos.getRangeTo(target) > ROOM_CENTER_RANGE) {
+		return this.moveToRange(target, ROOM_CENTER_RANGE, {allowDanger});
 	}
 
 	return true;
@@ -1181,8 +1181,9 @@ Creep.prototype.moveUsingNavMesh = function (this: Creep | PowerCreep, targetPos
 		}
 	}
 
-	if (this.pos.roomName !== nextPos.roomName || this.pos.getRangeTo(nextPos) > 1) {
-		const moveResult = this.moveToRange(nextPos, 1, options);
+	const nextRange = getWaypointRange(this, this.heapMemory._nmpi, nextPos);
+	if (this.pos.roomName !== nextPos.roomName || this.pos.getRangeTo(nextPos) > nextRange) {
+		const moveResult = this.moveToRange(nextPos, nextRange, options);
 		if (!moveResult) {
 			// Couldn't get to next path target.
 			// @todo Recalculate route?
@@ -1224,7 +1225,7 @@ Creep.prototype.moveUsingNavMesh = function (this: Creep | PowerCreep, targetPos
 		}
 
 		const newPos = decodePosition(this.heapMemory._nmp.path[this.heapMemory._nmpi + 1]);
-		const moveResult = this.moveToRange(newPos, 1, options);
+		const moveResult = this.moveToRange(newPos, getWaypointRange(this, (this.heapMemory._nmpi as number) + 1, newPos), options);
 		if (moveResult) {
 			this.heapMemory._nmpi++;
 		}
@@ -1237,6 +1238,11 @@ Creep.prototype.moveUsingNavMesh = function (this: Creep | PowerCreep, targetPos
 
 	return OK;
 };
+
+// Only the end of the route can be a room center, all other points are exits.
+function getWaypointRange(creep: Creep | PowerCreep, index: number, position: RoomPosition): number {
+	return index === creep.heapMemory._nmp.path.length - 1 && isRoomCenter(position) ? ROOM_CENTER_RANGE : 1;
+}
 
 function initNavMemory(creep: Creep | PowerCreep, targetPos: RoomPosition, options: GoToOptions) {
 	// If we already have a path to the target, don't recalculate it.
@@ -1252,9 +1258,7 @@ function initNavMemory(creep: Creep | PowerCreep, targetPos: RoomPosition, optio
 	}
 
 	const mesh = new NavMesh();
-	// The room centre stands for "anywhere in this room".
-	const isRoomCenter = targetPos.x === 25 && targetPos.y === 25;
-	const path = mesh.findPath(creep.pos, isRoomCenter ? targetPos.roomName : targetPos, options);
+	const path = mesh.findPath(creep.pos, isRoomCenter(targetPos) ? targetPos.roomName : targetPos, options);
 	creep.heapMemory._meshFailures = rememberRouteSearch(pos, !path.incomplete, creep.heapMemory._meshFailures);
 	creep.heapMemory._nmp = {
 		incomplete: path.incomplete,

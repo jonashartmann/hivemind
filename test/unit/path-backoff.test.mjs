@@ -70,6 +70,7 @@ Object.assign(globalThis, {
 		filter: (list, predicate) => Object.values(list ?? {}).filter(item => predicate(item)),
 		map: (list, callback) => list.map(item => callback(item)),
 		size: object => Object.keys(object ?? {}).length,
+		some: (list, predicate) => Object.values(list ?? {}).some(item => predicate(item)),
 	},
 });
 
@@ -91,16 +92,17 @@ const decode = encoded => {
 const world = {open: false, partial: false, ops: 100, searches: [], meshPath: null, meshSearches: 0};
 const isReachable = pos => world.open || (pos.roomName === 'W1N1' && pos.x < 40);
 
-function getPath(start, {pos}, allowDanger, options) {
+// With `walledIn`, only room centres are blocked, up to a range of 21.
+function getPath(start, {pos, range}, allowDanger, options) {
 	const maxOps = options.maxOps ?? 10_000;
-	world.searches.push({target: encode(pos), maxOps, allowDanger: options.allowDanger, avoidNearbyCreeps: options.avoidNearbyCreeps});
+	const incomplete = world.walledIn ? pos.x === 25 && pos.y === 25 && !(range >= 21) : !isReachable(pos);
+	world.searches.push({target: encode(pos), range, incomplete, maxOps, allowDanger: options.allowDanger, avoidNearbyCreeps: options.avoidNearbyCreeps});
 
-	const incomplete = !isReachable(pos);
 	const end = incomplete ? (world.partial ? {x: 30, y: pos.y} : start) : pos;
 	const path = [];
 	let {x, y, roomName} = start;
-	const walkTo = goal => {
-		while (x !== goal.x || y !== goal.y) {
+	const walkTo = (goal, goalRange = 0) => {
+		while (Math.max(Math.abs(goal.x - x), Math.abs(goal.y - y)) > goalRange) {
 			x += Math.sign(goal.x - x);
 			y += Math.sign(goal.y - y);
 			path.push(new RoomPosition(x, y, roomName));
@@ -114,7 +116,7 @@ function getPath(start, {pos}, allowDanger, options) {
 		path.push(new RoomPosition(x, y, roomName));
 	}
 
-	walkTo(end);
+	walkTo(end, incomplete ? 0 : range);
 
 	return {path, incomplete, ops: incomplete ? maxOps : world.ops};
 }
@@ -146,11 +148,12 @@ const stubs = {
 	'room-intel': {getRoomIntel: () => ({registerScoutAttempt() {}})},
 	'role/role': {default: class {}},
 };
+stubs['utils/map'] = load('../../src/utils/map.ts', {});
 load('../../src/prototype/creep.movement.ts', stubs);
 
 function setup(changes = {}) {
-	Object.assign(world, {open: false, partial: false, ops: 100, searches: [], meshPath: null, meshSearches: 0}, changes);
-	globalThis.Game = {time: 1000, rooms: {}};
+	Object.assign(world, {open: false, partial: false, walledIn: false, ops: 100, searches: [], meshPath: null, meshSearches: 0}, changes);
+	globalThis.Game = {time: 1000, rooms: {}, map: {getRoomLinearDistance: () => 1}};
 
 	const creep = Object.assign(new Creep(), {
 		name: 'test',
@@ -435,6 +438,56 @@ test('a brawler leaves an unreachable target for a reachable one', () => {
 	fight();
 	assert.equal(creep.memory.order.target, 't0');
 });
+
+// A route through the exit to the target in W2N1.
+for (const [name, target, range] of [['room centre', [25, 25], 21], ['target', [30, 10], 1]]) {
+	test(`the last leg to a ${name} asks for range ${range}, exits for range 1`, () => {
+		const meshPath = [new RoomPosition(0, 10, 'W1N1'), new RoomPosition(...target, 'W2N1')];
+		const {creep, tick} = setup({meshPath});
+		const moves = [];
+		creep.moveToRange = (pos, moveRange) => moves.push([encode(pos), moveRange]);
+		const travel = () => tick(() => creep.interRoomTravel(meshPath[1]));
+
+		travel();
+		// Next to the exit, the creep moves on.
+		creep.pos = new RoomPosition(1, 10, 'W1N1');
+		travel();
+		travel();
+
+		const last = [encode(meshPath[1]), range];
+		assert.deepEqual(moves, [[encode(meshPath[0]), 1], last, last]);
+	});
+}
+
+for (const moveWithoutNavMesh of [false, true]) {
+	test(`a creep gets into a room with a blocked centre, ${moveWithoutNavMesh ? 'without' : 'with'} nav mesh`, () => {
+		const center = new RoomPosition(25, 25, 'W2N1');
+		const {creep, tick} = setup({walledIn: true});
+		if (!moveWithoutNavMesh) world.meshPath = [new RoomPosition(0, 10, 'W1N1'), center];
+
+		for (let i = 0; i < 40 && tick(() => creep.interRoomTravel(center)).result; i++) {
+			// Ending a tick on an exit tile takes the creep into the next room.
+			if (creep.pos.roomName === 'W1N1' && creep.pos.x === 0) creep.pos = new RoomPosition(49, creep.pos.y, 'W2N1');
+		}
+
+		assert.equal(creep.pos.roomName, 'W2N1');
+		assert.ok(creep.isInRoom());
+		assert.deepEqual(world.searches.filter(search => search.incomplete), []);
+	});
+}
+
+for (const [mine, range] of [[false, 21], [true, 3]]) {
+	test(`a scout without a target waits within range ${range} in ${mine ? 'our own' : 'a foreign'} room`, () => {
+		const {creep} = setup();
+		creep.room.isMine = () => mine;
+		const ranges = [];
+		creep.whenInRange = waitRange => ranges.push(waitRange);
+		const {default: ScoutRole} = load('../../src/role/scout.ts', stubs);
+		new ScoutRole().performScout(creep);
+
+		assert.deepEqual(ranges, [range]);
+	});
+}
 
 test('a scout gives up on an unreachable room and picks another one', () => {
 	const {creep, tick} = setup();
