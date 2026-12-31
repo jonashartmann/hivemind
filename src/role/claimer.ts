@@ -1,3 +1,4 @@
+import cache from 'utils/cache';
 import container from 'utils/container';
 import CombatManager from 'creep/combat-manager';
 import RemoteMiningOperation from 'operation/remote-mining';
@@ -6,6 +7,7 @@ import {decodePosition} from 'utils/serialization';
 import {getUsername} from 'utils/account';
 import hivemind from 'hivemind';
 import {mustNotProvoke} from 'utils/provocation';
+import {hasGivenUp} from 'utils/creep-progress';
 
 declare global {
 	interface RoomMemory {
@@ -51,6 +53,12 @@ export default class ClaimerRole extends Role {
 	 *   The creep to run logic for.
 	 */
 	run(creep: ClaimerCreep) {
+		// A claimer which could not get to its target.
+		if (creep.heapMemory.suicideSpawn) {
+			this.performRecycle(creep);
+			return;
+		}
+
 		const targetPosition = decodePosition(creep.memory.target);
 		if (this.combatManager.needsToFlee(creep)) {
 			this.combatManager.performFleeTowards(creep, targetPosition, 1);
@@ -58,6 +66,12 @@ export default class ClaimerRole extends Role {
 		}
 
 		if (creep.interRoomTravel(targetPosition)) return;
+		if (hasGivenUp(creep, targetPosition.roomName)) {
+			cache.inHeap('unreachable:' + creep.memory.target, 1500, () => true);
+			this.performRecycle(creep);
+			return;
+		}
+
 		if (creep.pos.roomName !== targetPosition.roomName) return;
 
 		if (creep.memory.mission === 'reserve') {

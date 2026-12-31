@@ -79,7 +79,13 @@ const provocation = load('../../src/utils/provocation.ts', {
 const stubs = {'utils/provocation': provocation};
 const {default: ClaimerRole} = load('../../src/role/claimer.ts', {...stubs, 'utils/container': {default: {get: () => null}}});
 const {default: BrawlerRole} = load('../../src/role/brawler.ts', {...stubs, 'utils/container': {default: {get: () => null}}});
-const {default: RemoteMiningSpawnRole} = load('../../src/spawn-role/remote-mining.ts', stubs);
+const unreachable = new Set();
+const cacheStub = {default: {fromHeap: key => unreachable.has(key)}};
+const {default: RemoteMiningSpawnRole} = load('../../src/spawn-role/remote-mining.ts', {
+	...stubs,
+	'utils/cache': cacheStub,
+	'utils/serialization': {encodePosition: position => position},
+});
 const {default: ExpandProcess} = load('../../src/process/strategy/expand.ts', {
 	...stubs,
 	'settings-manager': {default: {get: key => (key === 'maxExpansionCpuPerTick' ? 10 : null)}},
@@ -108,6 +114,20 @@ for (const [roomName, count] of [['strong', 0], ['weak', 1], ['invader', 1]]) {
 		assert.equal(options.length, count);
 	});
 }
+
+test('an unreachable controller gets no claimer', () => {
+	Game.operationsByType = {mining: {'mine:weak': {getPaths: () => [], getRoomsOnPath: () => ['weak']}}};
+	Memory.rooms.weak = {};
+	const spawnRole = new RemoteMiningSpawnRole();
+	spawnRole.getClaimerCreepBody = () => ['claim', 'claim', 'move', 'move'];
+	const options = [];
+	// The stubbed controller position is the room name.
+	unreachable.add('unreachable:weak');
+	spawnRole.addClaimerSpawnOptions({energyCapacityAvailable: 1300}, options, {roomName: 'weak'});
+	unreachable.clear();
+
+	assert.deepEqual(options, []);
+});
 
 function creepFacing(reserver) {
 	const calls = [];
@@ -167,6 +187,7 @@ for (const name of ['performClaim', 'attackMilitaryTarget']) {
 
 const {default: BrawlerSpawnRole} = load('../../src/spawn-role/brawler.ts', {
 	...stubs,
+	'utils/cache': cacheStub,
 	'utils/serialization': {encodePosition: position => position.roomName},
 });
 

@@ -326,3 +326,23 @@ test('walking to the centre of a room does not need a free centre', () => {
 
 	assert.equal(creep.heapMemory._nmp.incomplete, false);
 });
+
+test('a route can be made to avoid an exit', () => {
+	const rooms = splitRooms();
+	// Without the wall, there are two ways into the target's area.
+	rooms.W2N1 = terrain([['right', 20, 25], ['top', 10, 15]]);
+	const mesh = buildMesh(rooms);
+	const direct = mesh.findPath('W1N1', inWest);
+	assert.deepEqual(names(direct), ['W1N1', 'W2N1']);
+
+	const other = mesh.findPath('W1N1', inWest, {avoidExit: direct.path[0]});
+	assert.deepEqual(names(other), ['W1N1', 'W1N2', 'W2N2', 'W2N1']);
+
+	// With the wall, there is only one way. Avoiding any exit on it, also one
+	// further along, leaves none.
+	const onlyWay = buildMesh(splitRooms());
+	const route = onlyWay.findPath('W1N1', inWest);
+	for (const avoidExit of route.path.slice(0, -1)) {
+		assert.equal(onlyWay.findPath('W1N1', inWest, {avoidExit}).incomplete, true);
+	}
+});

@@ -71,6 +71,7 @@ const {default: BrawlerRole} = load('../../src/role/brawler.ts', {
 		performKitingMovement() {},
 	})}},
 	'utils/serialization': {decodePosition: () => new RoomPosition(25, 25, 'W2N2')},
+	'utils/creep-progress': load('../../src/utils/creep-progress.ts', {}),
 });
 const {default: CombatManager} = load('../../src/creep/combat-manager.ts', {
 	utilities: {default: load('../../src/utilities.ts', {}).default},
@@ -134,6 +135,7 @@ for (const [name, position, range] of [
 		squadPosition = position;
 		const waits = [];
 		const creep = {
+			heapMemory: {},
 			memory: {squadName: 'expand'},
 			room: {name: 'W3N3', isMine: () => false},
 			pos: new RoomPosition(40, 25, 'W3N3'),
@@ -147,6 +149,29 @@ for (const [name, position, range] of [
 		assert.deepEqual(waits, [[range, position]]);
 	});
 }
+
+test('a squad creep which gave up stays where it is, without being recycled', () => {
+	squadTarget = 'W3N3';
+	squadPosition = new RoomPosition(25, 25, 'W2N2');
+	const moves = [];
+	const creep = {
+		heapMemory: {_givenUp: {room: 'W2N2', until: 500}},
+		memory: {squadName: 'expand'},
+		room: {name: 'W1N1', isMine: () => false, enemyCreeps: {}},
+		pos: new RoomPosition(40, 25, 'W1N1'),
+		isPartOfTrain: () => false,
+		getActiveBodyparts: () => 1,
+		interRoomTravel: () => false,
+		whenInRange: (range, pos) => moves.push(pos),
+	};
+	globalThis.Game.time = 100;
+	const role = new BrawlerRole();
+	role.performRecycle = () => moves.push('recycle');
+	role.performMilitaryMove(creep);
+	squadPosition = null;
+
+	assert.deepEqual(moves, []);
+});
 
 test('enemy spawns are shot before containers and roads', () => {
 	const structure = structureType => ({structureType, hits: 100, hitsMax: 100});
