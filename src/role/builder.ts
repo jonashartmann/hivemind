@@ -26,7 +26,7 @@ import {
 } from 'utils/upgrade-budget';
 
 const AVOIDED_WORK_INTERVAL = 5;
-const USEFUL_SITES: string[] = ['spawn', 'tower', 'storage', 'extension', 'link', 'container', 'road'];
+const USEFUL_SITES = new Set<string>(['spawn', 'tower', 'storage', 'extension', 'link', 'container', 'road']);
 
 interface RepairOrder {
 	type: 'repair';
@@ -524,7 +524,7 @@ export default class BuilderRole extends Role {
 			if (isDefense) return WORK_URGENT;
 			if ((type === STRUCTURE_SPAWN || type === STRUCTURE_TOWER) && !room.myStructuresByType[type]?.length) return WORK_URGENT;
 
-			return USEFUL_SITES.includes(type) ? WORK_USEFUL : WORK_SURPLUS;
+			return USEFUL_SITES.has(type) ? WORK_USEFUL : WORK_SURPLUS;
 		}
 
 		if (!isDefense) return WORK_URGENT;

@@ -44,7 +44,7 @@ interface ScoredExtractorPosition {
 type RoomManagerFeatureFlag = 'finishedRecovering' | 'cleanedRoom' | 'builtAllStructures' | 'ranAtRcl';
 
 // Builders only work on these with spare energy.
-const ENDGAME_STRUCTURES: string[] = ['lab', 'nuker', 'powerSpawn', 'observer', 'factory'];
+const ENDGAME_STRUCTURES = new Set<string>(['lab', 'nuker', 'powerSpawn', 'observer', 'factory']);
 
 export default class RoomManager {
 	room: Room;
@@ -752,8 +752,8 @@ export default class RoomManager {
 		}
 
 		// Keep slots free, so these don't block everything else while they wait.
-		const isEndgame = ENDGAME_STRUCTURES.includes(structureType);
-		if (isEndgame && this.newEndgameSites + this.roomConstructionSites.filter(site => ENDGAME_STRUCTURES.includes(site.structureType)).length >= 2) return false;
+		const isEndgame = ENDGAME_STRUCTURES.has(structureType);
+		if (isEndgame && this.newEndgameSites + this.roomConstructionSites.filter(site => ENDGAME_STRUCTURES.has(site.structureType)).length >= 2) return false;
 
 		const canCreateMoreSites = this.newStructures + this.roomConstructionSites.length < 5;
 		if (canCreateMoreSites && _.size(Game.constructionSites) < MAX_CONSTRUCTION_SITES * 0.9) {

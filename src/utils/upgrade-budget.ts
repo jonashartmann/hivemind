@@ -14,6 +14,7 @@ const SAMPLE_INTERVAL = 50;
 const MAX_SAMPLE_AGE = 1000;
 const SMOOTHING_TICKS = 1000;
 const MAX_RATE = 200;
+const RESERVE_BY_LEVEL: Record<number, number> = {6: 35_000, 7: 75_000, 8: 100_000};
 // Stored energy below which only urgent work is done.
 const USEFUL_WORK_ENERGY = 10_000;
 
@@ -86,8 +87,7 @@ export function sampleUpgradeSurplus(room: Room) {
  * Gets the amount of energy we want to keep stored before spending it all.
  */
 export function getUpgradeReserve(room: Room): number {
-	const level = room.controller.level;
-	const reserve = level === 8 ? 100_000 : (level === 7 ? 75_000 : (level === 6 ? 35_000 : 20_000));
+	const reserve = RESERVE_BY_LEVEL[room.controller.level] || 20_000;
 
 	const isThreatened = room.defense.getEnemyStrength() > ENEMY_STRENGTH_NONE
 		|| room.defense.hasSafeModeCooldown()
