@@ -85,8 +85,9 @@ export default class TradeProcess extends Process {
 	}
 
 	getSpareEnergy(room: Room): number {
-		const stored = (room.storage?.store[RESOURCE_ENERGY] || 0) + (room.terminal?.store[RESOURCE_ENERGY] || 0);
-		return stored - (room.isEvacuating() ? 0 : minRoomEnergy);
+		const inStorage: number = room.storage?.store[RESOURCE_ENERGY] || 0;
+		const inTerminal: number = room.terminal?.store[RESOURCE_ENERGY] || 0;
+		return inStorage + inTerminal - (room.isEvacuating() ? 0 : minRoomEnergy);
 	}
 
 	manageTradeOrders() {
@@ -630,7 +631,7 @@ export default class TradeProcess extends Process {
 	 * Gets how much of a resource a room has beyond what it needs itself.
 	 */
 	getSpareAmount(room: Room, resourceType: ResourceConstant): number {
-		const [,, needed] = container.get('ResourceLevelManager').getResourceLevelCutoffs(room, resourceType);
+		const needed = container.get('ResourceLevelManager').getResourceLevelCutoffs(room, resourceType)[2];
 		return room.getCurrentResourceAmount(resourceType) - needed;
 	}
 
