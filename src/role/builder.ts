@@ -13,9 +13,20 @@ import {throttle} from 'utils/throttle';
 import {ENEMY_STRENGTH_NONE, ENEMY_STRENGTH_NORMAL} from 'room-defense';
 import {getResourcesIn} from 'utils/store';
 import {isAvoided} from 'utils/avoided-targets';
-import {getWantedUpgradeParts, usesUpgradeBudget} from 'utils/upgrade-budget';
+import {
+	getAllowedWork,
+	getWantedUpgradeParts,
+	hasEnergyBudget,
+	isThreatenedByPlayer,
+	usesUpgradeBudget,
+	WORK_SURPLUS,
+	WORK_URGENT,
+	WORK_USEFUL,
+	WorkKind,
+} from 'utils/upgrade-budget';
 
 const AVOIDED_WORK_INTERVAL = 5;
+const USEFUL_SITES = new Set<string>(['spawn', 'tower', 'storage', 'extension', 'link', 'container', 'road']);
 
 interface RepairOrder {
 	type: 'repair';
@@ -49,7 +60,7 @@ declare global {
 	}
 
 	interface BuilderCreepHeapMemory extends CreepHeapMemory {
-		// Set while the only work left is avoided for a while.
+		// Set while the only work left is avoided or has to wait for energy.
 		waitForWorkUntil?: number;
 	}
 
@@ -243,7 +254,10 @@ export default class BuilderRole extends Role {
 	performRepair(creep: BuilderCreep): boolean {
 		if (Game.time < creep.heapMemory.waitForWorkUntil) return false;
 
-		if (!creep.memory.order || !creep.memory.order.target || !Game.getObjectById(creep.memory.order.target)) {
+		if (
+			!creep.memory.order || !creep.memory.order.target || !Game.getObjectById(creep.memory.order.target)
+			|| !this.isWorkAllowed(creep.room, Game.getObjectById(creep.memory.order.target))
+		) {
 			this.calculateBuilderTarget(creep);
 		}
 
@@ -307,7 +321,7 @@ export default class BuilderRole extends Role {
 		delete creep.heapMemory.waitForWorkUntil;
 
 		const options = this.getAvailableBuilderTargets(creep);
-		const allowed = options.filter(option => !isAvoided(creep, option.object.id));
+		const allowed = options.filter(option => !isAvoided(creep, option.object.id) && this.isWorkAllowed(creep.room, option.object));
 		const best: any = utilities.getBestOption(allowed);
 		if (!best || best.priority <= 0) {
 			// Collecting targets is expensive, so a waiting creep only looks again later.
@@ -396,8 +410,9 @@ export default class BuilderRole extends Role {
 				continue;
 			}
 
-			// Spread out repairs unless room is under attack.
-			if (creep.room.defense.getEnemyStrength() === ENEMY_STRENGTH_NONE) {
+			// Spread out repairs unless room is under attack. Work that has to wait
+			// keeps its priority, so builders know there is something to wait for.
+			if (creep.room.defense.getEnemyStrength() === ENEMY_STRENGTH_NONE && this.isWorkAllowed(creep.room, target)) {
 				option.priority -= creep.room.getCreepsWithOrder('repair', target.id).length;
 			}
 
@@ -498,6 +513,34 @@ export default class BuilderRole extends Role {
 	}
 
 	/**
+	 * Determines how much stored energy a repair or construction site needs.
+	 */
+	getWorkKind(room: Room, target: Structure | ConstructionSite): WorkKind {
+		if (room.defense.getEnemyStrength() >= ENEMY_STRENGTH_NORMAL) return WORK_URGENT;
+
+		const type = target.structureType;
+		const isDefense = type === STRUCTURE_RAMPART || type === STRUCTURE_WALL;
+		if ('progressTotal' in target) {
+			if (isDefense) return WORK_URGENT;
+			if ((type === STRUCTURE_SPAWN || type === STRUCTURE_TOWER) && !room.myStructuresByType[type]?.length) return WORK_URGENT;
+
+			return USEFUL_SITES.has(type) ? WORK_USEFUL : WORK_SURPLUS;
+		}
+
+		if (!isDefense) return WORK_URGENT;
+		if ((type === STRUCTURE_RAMPART && target.hits < 10_000) || this.isWeakCoreRampart(target)) return WORK_URGENT;
+		if (target.hits < hivemind.settings.get('maxWallHealth')[4]) return WORK_USEFUL;
+
+		return target.hits < this.getStructureMaxHits(target as StructureRampart) && isThreatenedByPlayer(room) ? WORK_USEFUL : WORK_SURPLUS;
+	}
+
+	isWorkAllowed(room: Room, target: Structure | ConstructionSite): boolean {
+		const allowed = getAllowedWork(room);
+
+		return allowed === WORK_SURPLUS || this.getWorkKind(room, target) <= allowed;
+	}
+
+	/**
 	 * Modifies basic repair order for defense structures.
 	 *
 	 * @param {Creep} creep
@@ -545,7 +588,7 @@ export default class BuilderRole extends Role {
 				option.priority++;
 				option.weight++;
 			}
-			else if (creep.room.getEffectiveAvailableEnergy() < 5000 && target.hits >= 10_000) {
+			else if (creep.room.getEffectiveAvailableEnergy() < 5000 && target.hits >= 10_000 && !hasEnergyBudget(creep.room)) {
 				// Don't strengthen ramparts too much if room is struggling for energy.
 				option.priority = -1;
 			}
@@ -676,6 +719,7 @@ export default class BuilderRole extends Role {
 		for (const structure of needsRepair) {
 			const maxHealth = this.getStructureMaxHits(structure);
 			if (structure.hits > maxHealth - (workParts * 100)) continue;
+			if (!this.isWorkAllowed(creep.room, structure)) continue;
 
 			creep.repair(structure);
 			break;

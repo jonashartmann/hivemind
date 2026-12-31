@@ -60,6 +60,7 @@ const hivemind = {default: {settings: {get: () => 100_000}}};
 const BuilderRole = load('../../src/role/builder.ts', {
 	'room-defense': roomDefense,
 	'utils/avoided-targets': avoidedTargets,
+	'utils/upgrade-budget': {getAllowedWork: () => 2, WORK_SURPLUS: 2},
 	hivemind,
 	utilities: {default: load('../../src/utilities.ts')},
 	'utils/cache': {default: {inHeap: (key, ttl, callback) => callback(), inObject: (object, key, ttl, callback) => callback()}},

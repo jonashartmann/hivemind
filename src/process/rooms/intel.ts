@@ -20,6 +20,8 @@ declare global {
 		heal: number;
 		hasInvaderCore?: boolean;
 		strongPlayer?: boolean;
+		// Dangerous creeps of a player, not an NPC.
+		player?: boolean;
 	}
 }
 
@@ -61,6 +63,7 @@ export default class RoomIntelProcess extends Process {
 			let damageCapacity = 0;
 			let hasInvaderCore = false;
 			let strongPlayer = false;
+			let player = false;
 
 			_.each(this.room.enemyCreeps, (hostiles, owner) => {
 				if (hivemind.relations.isAlly(owner)) return;
@@ -78,6 +81,7 @@ export default class RoomIntelProcess extends Process {
 
 						safe = false;
 						if (mustNotProvoke(owner, this.room)) strongPlayer = true;
+						if (!hivemind.relations.isNpc(owner)) player = true;
 						lastSeen = Game.time;
 						healCapacity += creep.getHealCapacity(1);
 						damageCapacity += creep.getDamageCapacity(1);
@@ -113,6 +117,7 @@ export default class RoomIntelProcess extends Process {
 				heal: healCapacity,
 				hasInvaderCore,
 				strongPlayer,
+				player,
 			};
 		});
 
