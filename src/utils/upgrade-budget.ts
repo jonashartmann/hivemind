@@ -1,17 +1,27 @@
 /* global CONTROLLER_DOWNGRADE WORK */
 
 /**
- * Sizes upgrading in RCL 4-7 rooms by the energy they have to spare.
+ * Sizes upgrading in RCL 4-7 rooms by the energy they have to spare, and
+ * decides which building work the stored energy pays for.
  */
 
 import cache from 'utils/cache';
 import container from 'utils/container';
+import {encodePosition} from 'utils/serialization';
 import {ENEMY_STRENGTH_NONE} from 'room-defense';
 
 const SAMPLE_INTERVAL = 50;
 const MAX_SAMPLE_AGE = 1000;
 const SMOOTHING_TICKS = 1000;
 const MAX_RATE = 200;
+// Stored energy below which only urgent work is done.
+const USEFUL_WORK_ENERGY = 10_000;
+
+export const WORK_URGENT = 0;
+export const WORK_USEFUL = 1;
+export const WORK_SURPLUS = 2;
+
+export type WorkKind = typeof WORK_URGENT | typeof WORK_USEFUL | typeof WORK_SURPLUS;
 
 declare global {
 	interface RoomMemory {
@@ -77,7 +87,7 @@ export function sampleUpgradeSurplus(room: Room) {
  */
 export function getUpgradeReserve(room: Room): number {
 	const level = room.controller.level;
-	const reserve = level === 7 ? 75_000 : (level === 6 ? 35_000 : 20_000);
+	const reserve = level === 8 ? 100_000 : (level === 7 ? 75_000 : (level === 6 ? 35_000 : 20_000));
 
 	const isThreatened = room.defense.getEnemyStrength() > ENEMY_STRENGTH_NONE
 		|| room.defense.hasSafeModeCooldown()
@@ -86,12 +96,54 @@ export function getUpgradeReserve(room: Room): number {
 	return isThreatened ? reserve + 20_000 : reserve;
 }
 
+// Share of the surplus to spend, from 0 at 5,000 stored to 1 at the reserve.
+function getSurplusFill(stored: number, reserve: number): number {
+	return Math.max(0, Math.min(1, (stored - 5000) / (reserve - 5000)));
+}
+
+/**
+ * Checks if building and repairing in this room depend on stored energy.
+ */
+export function hasEnergyBudget(room: Room): boolean {
+	return room.controller.level >= 4 && Boolean(room.storage || room.terminal) && !room.isEvacuating();
+}
+
+/**
+ * Gets the least important kind of work the stored energy currently pays for.
+ */
+export function getAllowedWork(room: Room): WorkKind {
+	return cache.inObject(room, 'allowedWork', 1, () => {
+		if (!hasEnergyBudget(room)) return WORK_SURPLUS;
+
+		const stored = room.getEffectiveAvailableEnergy();
+		if (getSurplusFill(stored, getUpgradeReserve(room)) >= 0.5) return WORK_SURPLUS;
+
+		return stored >= USEFUL_WORK_ENERGY ? WORK_USEFUL : WORK_URGENT;
+	});
+}
+
+function hasPlayerEnemies(roomName: string): boolean {
+	const enemies = Memory.rooms[roomName]?.enemies;
+
+	return Boolean(enemies?.player && enemies.expires > Game.time);
+}
+
+/**
+ * Checks if a player is a danger to this room's ramparts. NPCs don't count.
+ */
+export function isThreatenedByPlayer(room: Room): boolean {
+	return cache.inObject(room, 'playerThreat', 1, () => room.defense.hasSafeModeCooldown()
+		|| hasPlayerEnemies(room.name)
+		|| room.getRemoteHarvestSourcePositions().some(position => Game.operationsByType.mining[`mine:${position.roomName as string}`]
+			?.getRoomsOnPath(encodePosition(position))
+			.some(roomName => hasPlayerEnemies(roomName))));
+}
+
 /**
  * Turns stored energy and surplus into a number of WORK parts for upgrading.
  */
 export function calculateUpgradeParts(stored: number, reserve: number, surplus: number, partsPerEnergy: number): number {
-	const fill = Math.max(0, Math.min(1, (stored - 5000) / (reserve - 5000)));
-	const energy = (Math.max(0, surplus) * fill) + (Math.max(0, stored - reserve) / 5000);
+	const energy = (Math.max(0, surplus) * getSurplusFill(stored, reserve)) + (Math.max(0, stored - reserve) / 5000);
 
 	return energy * partsPerEnergy;
 }

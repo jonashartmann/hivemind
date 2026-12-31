@@ -111,6 +111,7 @@ test('builder takes the next best target, and does not give up while all are avo
 		utilities: {default: utilities},
 		'utils/avoided-targets': avoidedTargets,
 		'room-defense': {ENEMY_STRENGTH_NONE: 0, ENEMY_STRENGTH_NORMAL: 2},
+		'utils/upgrade-budget': {getAllowedWork: () => 2, WORK_SURPLUS: 2},
 	});
 	const role = new BuilderRole();
 	const option = (id, priority) => ({priority, weight: 1, type: 'build', object: {id}});

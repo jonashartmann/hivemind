@@ -41,7 +41,10 @@ interface ScoredExtractorPosition {
 	mineralType?: MineralConstant;
 }
 
-type RoomManagerFeatureFlag = 'finishedRecovering' | 'cleanedRoom' | 'builtAllStructures' | 'ranAtRcl'; 
+type RoomManagerFeatureFlag = 'finishedRecovering' | 'cleanedRoom' | 'builtAllStructures' | 'ranAtRcl';
+
+// Builders only work on these with spare energy.
+const ENDGAME_STRUCTURES: string[] = ['lab', 'nuker', 'powerSpawn', 'observer', 'factory'];
 
 export default class RoomManager {
 	room: Room;
@@ -55,6 +58,7 @@ export default class RoomManager {
 	structuresByType: Record<string, Structure[]>;
 
 	newStructures: number;
+	newEndgameSites: number;
 	lastDecayCheck: number = 0;
 
 	/**
@@ -186,6 +190,7 @@ export default class RoomManager {
 
 	initializeStructureInformation() {
 		this.newStructures = 0;
+		this.newEndgameSites = 0;
 		this.roomConstructionSites = this.room.find(FIND_MY_CONSTRUCTION_SITES);
 		this.constructionSitesByType = _.groupBy(this.roomConstructionSites, 'structureType');
 		this.roomStructures = this.room.structures;
@@ -746,6 +751,10 @@ export default class RoomManager {
 			}
 		}
 
+		// Keep slots free, so these don't block everything else while they wait.
+		const isEndgame = ENDGAME_STRUCTURES.includes(structureType);
+		if (isEndgame && this.newEndgameSites + this.roomConstructionSites.filter(site => ENDGAME_STRUCTURES.includes(site.structureType)).length >= 2) return false;
+
 		const canCreateMoreSites = this.newStructures + this.roomConstructionSites.length < 5;
 		if (canCreateMoreSites && _.size(Game.constructionSites) < MAX_CONSTRUCTION_SITES * 0.9) {
 			// Don't try to build some structures if a nuke is about to land nearby.
@@ -757,6 +766,7 @@ export default class RoomManager {
 				&& (pos.lookFor(LOOK_CREEPS).length > 0 || pos.lookFor(LOOK_POWER_CREEPS).length > 0);
 			if (!isBlocked && pos.createConstructionSite(structureType) === OK) {
 				this.newStructures++;
+				if (isEndgame) this.newEndgameSites++;
 				// Structure is being built, continue.
 				return true;
 			}
