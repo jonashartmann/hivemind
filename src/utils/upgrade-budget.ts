@@ -17,9 +17,9 @@ declare global {
 	interface RoomMemory {
 		upgradeBudget?: {
 			time: number;
-			level: number;
 			energy: number;
-			progress: number;
+			// Sum of what was spent on building, repairing and upgrading.
+			spent?: number;
 			surplus: number;
 		};
 	}
@@ -49,21 +49,22 @@ export function sampleUpgradeSurplus(room: Room) {
 	const ticks = last ? Game.time - last.time : 0;
 	if (last && ticks < SAMPLE_INTERVAL) return;
 
+	const spending = Memory.stats?.rooms?.[room.name]?.energySpent;
 	const sample: RoomMemory['upgradeBudget'] = {
 		time: Game.time,
-		level: room.controller.level,
 		energy: room.getEffectiveAvailableEnergy(),
-		progress: room.controller.progress,
+		spent: spending && spending.build + spending.repair + spending.upgrade,
 		surplus: 0,
 	};
 
 	if (last && ticks <= MAX_SAMPLE_AGE) {
 		sample.surplus = last.surplus;
 
-		// Progress starts over on level up, so there's nothing to compare then.
-		if (last.level === sample.level) {
-			// Upgrading counts, or the surplus would vanish as soon as we use it.
-			const change = sample.energy - last.energy + sample.progress - last.progress;
+		// NaN without both values, negative when the counters started over.
+		const spent = sample.spent - last.spent;
+		if (spent >= 0) {
+			// Spending counts, or the surplus would vanish as soon as we use it.
+			const change = sample.energy - last.energy + spent;
 			const rate = Math.max(-MAX_RATE, Math.min(MAX_RATE, change / ticks));
 			sample.surplus += (rate - last.surplus) * (1 - Math.exp(-ticks / SMOOTHING_TICKS));
 		}

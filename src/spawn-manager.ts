@@ -5,6 +5,7 @@ import hivemind from 'hivemind';
 import SpawnRole from 'spawn-role/spawn-role';
 import utilities from 'utilities';
 import {ENEMY_STRENGTH_NONE} from 'room-defense';
+import {addSpawnEnergy} from 'utils/export-stats';
 import {handleMapArea} from 'utils/map';
 import {SpawnWait, updateSpawnWait} from 'utils/spawn-stall';
 
@@ -381,6 +382,7 @@ export default class SpawnManager {
 		}
 
 		// Spawning successful.
+		addSpawnEnergy(room.name, cost);
 		Memory.creepCounter[memory.role]++;
 
 		// Also notify room's boost manager if necessary.
@@ -415,7 +417,10 @@ export default class SpawnManager {
 
 		if (result !== OK) {
 			hivemind.log('creeps', room.name).error('Trying to spawn recovery creep', creepName, 'failed with error code', result);
+			return;
 		}
+
+		addSpawnEnergy(room.name, _.sum(body, part => BODYPART_COST[part]));
 	}
 
 	/**

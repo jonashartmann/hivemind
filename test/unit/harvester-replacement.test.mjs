@@ -62,6 +62,7 @@ const stubs = {
 	'utils/map': {handleMapArea: (x, y, callback) => callback(x, y)},
 	'utils/stats': {default: {getStat: () => cpuUsed}},
 	'utils/spawn-stall': {updateSpawnWait},
+	'utils/export-stats': {addSpawnEnergy() {}},
 	'utils/cache': {default: {inObject: (object, key, ttl, callback) => callback()}},
 	'room-defense': {ENEMY_STRENGTH_NONE: 0},
 	utilities: {default: load('utilities').default},
