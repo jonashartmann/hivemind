@@ -30,7 +30,8 @@ Object.assign(globalThis, {
 		shard: {name: 'shard3'},
 		market: {
 			calcTransactionCost: () => 100,
-			getAllOrders: filter => orders.filter(order => filter(order)),
+			getAllOrders: ({type, resourceType}) => orders.filter(order => order.type === type && order.resourceType === resourceType),
+			getHistory: () => [],
 		},
 		map: {
 			getRoomLinearDistance: () => 1,
@@ -53,7 +54,7 @@ function load(path) {
 	const module = {exports: {}};
 	const stubs = {
 		'utils/terminal-connection': terminalConnection,
-		'utils/cache': {default: {inObject: (object, key, maxAge, generate) => generate()}},
+		'utils/cache': {default: {inObject: (object, key, maxAge, generate) => generate(), inHeap: (key, maxAge, generate) => generate()}},
 		'utils/store': {getResourcesIn: store => Object.keys(store)},
 		utilities: {default: {getReactionRecipes: () => ({})}},
 		'room-defense': {ENEMY_STRENGTH_NONE: 0},
