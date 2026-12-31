@@ -7,11 +7,24 @@ const values = list => Object.values(list ?? {});
 Object.assign(globalThis, {
 	RESOURCE_ENERGY: 'energy',
 	OK: 0,
+	ERR_NOT_ENOUGH_RESOURCES: -6,
 	CARRY: 'carry',
 	MOVE: 'move',
 	ATTACK: 'attack',
 	RANGED_ATTACK: 'ranged_attack',
 	CLAIM: 'claim',
+	EVENT_ATTACK: 1,
+	EVENT_BUILD: 4,
+	EVENT_REPAIR: 7,
+	EVENT_UPGRADE_CONTROLLER: 9,
+	TOP: 1,
+	TOP_RIGHT: 2,
+	RIGHT: 3,
+	BOTTOM_RIGHT: 4,
+	BOTTOM: 5,
+	BOTTOM_LEFT: 6,
+	LEFT: 7,
+	TOP_LEFT: 8,
 	BODYPART_COST: {carry: 50, move: 50, attack: 80},
 	CREEP_LIFE_TIME: 1500,
 	FIND_MY_CREEPS: 'myCreeps',
@@ -22,6 +35,7 @@ Object.assign(globalThis, {
 	_: {
 		filter: (list, predicate) => values(list).filter(predicate),
 		sample: list => list[0],
+		size: list => values(list).length,
 		reduce: (list, iteratee, initial) => values(list).reduce((total, item) => iteratee(total, item), initial),
 		sum: (list, iteratee = item => item) => values(list).reduce((total, item) => total + iteratee(item), 0),
 		union: (a, b) => [...new Set([...a, ...b])],
@@ -217,6 +231,10 @@ function exporter() {
 		enemyCreeps: {},
 		myStructuresByType: {},
 		sources: [source],
+		events: [],
+		getEventLog() {
+			return this.events;
+		},
 	};
 	const operation = (stats, age) => ({getStat: type => stats[type], getAge: () => age});
 	globalThis.Memory = {hivemind: {process: {
@@ -247,7 +265,7 @@ function exporter() {
 		return Memory.stats;
 	};
 
-	return {module, source, run};
+	return {module, room, source, run};
 }
 
 test('creepCpu contains roles only, and 0 for roles that stopped running', () => {
@@ -279,4 +297,53 @@ test('totals continue from the previous stats', () => {
 	module.addDeliveredEnergy(50);
 	assert.deepEqual(run().totals, {cpu: 7, energyHarvested: 0, energyDelivered: 50});
 	assert.deepEqual(run().totals, {cpu: 14, energyHarvested: 0, energyDelivered: 50});
+});
+
+const nothingSpent = {build: 0, repair: 0, upgrade: 0, spawn: 0};
+
+test('energy spent is counted per room and continues from the previous stats', () => {
+	const {room, run} = exporter();
+	Game.rooms.W2N2 = {...room, name: 'W2N2', events: []};
+	assert.deepEqual(run().rooms.W1N1.energySpent, nothingSpent);
+
+	room.events = [
+		// The engine sets no energySpent for building.
+		{event: EVENT_BUILD, data: {amount: 5}},
+		{event: EVENT_REPAIR, data: {amount: 1000, energySpent: 10}},
+		{event: EVENT_UPGRADE_CONTROLLER, data: {amount: 3, energySpent: 2}},
+		{event: EVENT_ATTACK, data: {damage: 30}},
+	];
+	run();
+	assert.deepEqual(run().rooms.W1N1.energySpent, {build: 10, repair: 20, upgrade: 4, spawn: 0});
+	assert.deepEqual(Memory.stats.rooms.W2N2.energySpent, nothingSpent);
+});
+
+test('terminalEnergy is 0 without a terminal', () => {
+	const {room, run} = exporter();
+	assert.equal(run().rooms.W1N1.terminalEnergy, 0);
+	room.terminal = {store: {energy: 7000}};
+	assert.equal(run().rooms.W1N1.terminalEnergy, 7000);
+});
+
+test('spawned creeps add their body cost once, failed spawns nothing', () => {
+	const {module, run} = exporter();
+	const {default: SpawnManager} = load('../../src/spawn-manager.ts', {
+		'utils/export-stats': module,
+		hivemind: {default: {log: () => ({error() {}})}},
+	});
+	const manager = new SpawnManager();
+	manager.roles = {mule: {getCreepBody: () => [CARRY, MOVE], getCreepMemory: () => ({}), getCreepBoosts: () => null, onSpawn() {}}};
+	Memory.creepCounter = {mule: 1};
+	const room = {name: 'W1N1', energyAvailable: 300, energyCapacityAvailable: 300, creepsByRole: {}, getEnergyStructures: () => []};
+	let result = OK;
+	const spawn = {getSpawnDirections: () => [], spawnCreep: (body, name, {dryRun} = {}) => dryRun ? OK : result};
+
+	manager.trySpawnCreep(room, spawn, {role: 'mule'});
+	manager.spawnRevoveryCreep(room, spawn);
+	assert.equal(run().rooms.W1N1.energySpent.spawn, 400);
+
+	result = -6;
+	manager.trySpawnCreep(room, spawn, {role: 'mule'});
+	manager.spawnRevoveryCreep(room, spawn);
+	assert.equal(run().rooms.W1N1.energySpent.spawn, 400);
 });

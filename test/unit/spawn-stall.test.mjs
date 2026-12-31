@@ -73,6 +73,7 @@ const stubs = {
 	'room-defense': {ENEMY_STRENGTH_NONE: 0, ENEMY_STRENGTH_NORMAL: 2},
 	'utils/hauler-energy': load('../../src/utils/hauler-energy.ts'),
 	'utils/spawn-stall': {updateSpawnWait},
+	'utils/export-stats': {addSpawnEnergy() {}},
 	'utils/cache': {default: {inObject: (object, key, ttl, callback) => callback()}},
 	utilities: {default: load('../../src/utilities.ts').default},
 	hivemind: {default: {log: () => ({info: (...message) => log.push(message.join(' ')), error: assert.fail})}},

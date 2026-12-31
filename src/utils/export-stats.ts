@@ -21,6 +21,9 @@ declare global {
 		creeps: Record<string, number>;
 		rooms: Record<string, {
 			rcl: number; progress: number; progressTotal: number; energyAvailable: number; energyCapacity: number; storedEnergy: number;
+			terminalEnergy: number;
+			// Counters that only go up.
+			energySpent: {build: number; repair: number; upgrade: number; spawn: number};
 			towers: number; towerEnergyMin: number;
 			safeMode: number; safeModeCooldown: number; safeModeAvailable: number;
 			spawnWait: number;
@@ -63,6 +66,38 @@ let deliveredEnergy = 0;
 
 export function addDeliveredEnergy(amount: number) {
 	deliveredEnergy += amount;
+}
+
+// Energy spent on new creeps per room since the last export.
+const spawnEnergy: Record<string, number> = {};
+
+export function addSpawnEnergy(roomName: string, amount: number) {
+	spawnEnergy[roomName] = (spawnEnergy[roomName] ?? 0) + amount;
+}
+
+// Adds what the room spent since the last export to the previous counters.
+function countSpending(room: Room): BotStats['rooms'][string]['energySpent'] {
+	const spent = {build: 0, repair: 0, upgrade: 0, spawn: 0, ...Memory.stats?.rooms?.[room.name]?.energySpent};
+	spent.spawn += spawnEnergy[room.name] ?? 0;
+	spawnEnergy[room.name] = 0;
+
+	for (const event of room.getEventLog()) {
+		switch (event.event) {
+			case EVENT_BUILD:
+				// Build events have no energySpent. Their amount is too high for boosted creeps.
+				spent.build += event.data.amount;
+				break;
+			case EVENT_REPAIR:
+				spent.repair += event.data.energySpent;
+				break;
+			case EVENT_UPGRADE_CONTROLLER:
+				spent.upgrade += event.data.energySpent;
+				break;
+			default:
+		}
+	}
+
+	return spent;
 }
 
 const round = (value: number) => Number(value.toFixed(3));
@@ -167,6 +202,8 @@ export default function exportStats() {
 			energyAvailable: room.energyAvailable,
 			energyCapacity: room.energyCapacityAvailable,
 			storedEnergy: room.storage?.store.energy ?? 0,
+			terminalEnergy: room.terminal?.store.energy ?? 0,
+			energySpent: countSpending(room),
 			towers: towers.length,
 			towerEnergyMin: towers.length > 0 ? Math.min(...towers.map(tower => tower.store.energy)) : 0,
 			safeMode: room.controller.safeMode ?? 0,

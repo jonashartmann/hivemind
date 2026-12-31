@@ -11,6 +11,7 @@ Object.assign(globalThis, Object.fromEntries(constants.map(name => [name, name.t
 	CONTROLLER_DOWNGRADE: {3: 20_000, 4: 40_000, 5: 80_000, 6: 120_000, 7: 150_000, 8: 200_000},
 	BODYPART_COST: {work: 100, carry: 50, move: 50},
 	Game: {time: 1000, cpu: {bucket: 10_000}, operationsByType: {mining: {}}},
+	Memory: {},
 	_: {
 		filter: (list, predicate) => values(list).filter(predicate ?? Boolean),
 		keys: object => Object.keys(object ?? {}),
@@ -81,39 +82,85 @@ function makeRoom({level = 4, stored = RESERVES[level], surplus = 20, upgraders 
 const role = new UpgraderSpawnRole();
 const spawnOptions = setup => role.getSpawnOptions(makeRoom(setup));
 
-test('the surplus counts stored energy and upgrade progress', () => {
-	const room = makeRoom({stored: 0});
+const spend = (build = 0, repair = 0, upgrade = 0) => {
+	Memory.stats = {rooms: {W1N1: {energySpent: {build, repair, upgrade, spawn: 0}}}};
+};
+
+// A room with an income of 20 per tick, all of which is spent.
+function spendingRoom(level, shares) {
+	const room = makeRoom({level, stored: 0});
 	delete room.memory.upgradeBudget;
-	let stored = 50_000;
-	room.getEffectiveAvailableEnergy = () => stored;
+	const spent = [0, 0, 0];
+	spend();
 	const run = ticks => {
 		for (let i = 0; i < ticks; i++) {
 			Game.time++;
-			stored += 10;
-			room.controller.progress += 10;
+			for (const [j, share] of shares.entries()) spent[j] += share;
+			spend(...spent);
 			sampleUpgradeSurplus(room);
 		}
 	};
 
-	run(10_000);
-	const settled = room.memory.upgradeBudget.surplus;
-	assert.ok(Math.abs(settled - 20) < 0.1);
+	return {room, run};
+}
 
-	// Level up.
-	room.controller.level = 5;
-	room.controller.progress = 0;
-	Game.time += 50;
-	sampleUpgradeSurplus(room);
-	assert.equal(room.memory.upgradeBudget.surplus, settled);
-	assert.equal(room.memory.upgradeBudget.progress, 0);
+test('the surplus counts energy spent on building, repairing and upgrading', () => {
+	for (const level of [4, 5, 6, 7]) {
+		for (const shares of [[20, 0, 0], [0, 20, 0], [0, 0, 20], [10, 4, 6]]) {
+			const {room, run} = spendingRoom(level, shares);
+			run(10_000);
+			const settled = room.memory.upgradeBudget.surplus;
+			assert.ok(Math.abs(settled - 20) < 0.1, `RCL ${level}, ${shares}: ${settled}`);
 
-	// Long gap.
+			// Level up.
+			room.controller.level++;
+			room.controller.progress = 0;
+			if (room.controller.level < 8) {
+				run(200);
+				assert.ok(Math.abs(room.memory.upgradeBudget.surplus - 20) < 0.1);
+			}
+		}
+	}
+});
+
+test('samples that cannot be compared keep the surplus', () => {
+	const {room, run} = spendingRoom(4, [20, 0, 0]);
+	const next = () => {
+		Game.time += 50;
+		sampleUpgradeSurplus(room);
+		return room.memory.upgradeBudget.surplus;
+	};
+
+	// Old format.
+	room.memory.upgradeBudget = {time: Game.time, level: 4, energy: 0, progress: 500, surplus: 7};
+	assert.equal(next(), 7);
+	assert.equal(room.memory.upgradeBudget.spent, 0);
+
+	// Counter went down.
+	room.memory.upgradeBudget.spent = 1000;
+	assert.equal(next(), 7);
+
+	// No stats, then the first ones.
+	delete Memory.stats;
+	assert.equal(next(), 7);
+	spend(100);
+	assert.equal(next(), 7);
+
+	run(100);
+	assert.ok(room.memory.upgradeBudget.surplus > 7);
+});
+
+test('long gaps reset the surplus and trades are clamped', () => {
+	const {room, run} = spendingRoom(4, [20, 0, 0]);
+	let stored = 0;
+	room.getEffectiveAvailableEnergy = () => stored;
+	run(1000);
+
 	Game.time += 1001;
 	stored += 100_000;
 	sampleUpgradeSurplus(room);
 	assert.equal(room.memory.upgradeBudget.surplus, 0);
 
-	// Trades are clamped.
 	Game.time += 1000;
 	stored += 1_000_000;
 	sampleUpgradeSurplus(room);
@@ -269,16 +316,18 @@ test('upgraders that do not die leave the reserve mostly intact', () => {
 	Game.time = 1000;
 	const room = makeRoom({upgraders: [creep(22)]});
 	room.getEffectiveAvailableEnergy = () => stored;
-	room.memory.upgradeBudget = {time: Game.time, level: 4, energy: stored, progress: 0, surplus: 27};
+	room.memory.upgradeBudget = {time: Game.time, energy: stored, spent: 0, surplus: 27};
+	let spent = 0;
 
 	for (let i = 0; i < 6000; i++) {
 		Game.time++;
+		spend(0, 0, spent);
 		sampleUpgradeSurplus(room);
 		stored += 10;
 		if (mayUpgrade(room)) {
 			const energy = Math.min(22, stored);
 			stored -= energy;
-			room.controller.progress += energy;
+			spent += energy;
 		}
 
 		lowest = Math.min(lowest, stored);

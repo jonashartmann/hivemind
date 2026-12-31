@@ -2691,7 +2691,6 @@ interface EventData {
     [EVENT_BUILD]: {
         targetId: string;
         amount: number;
-        energySpent: number;
     };
     [EVENT_HARVEST]: {
         targetId: string;
