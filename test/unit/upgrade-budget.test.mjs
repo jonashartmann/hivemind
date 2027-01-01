@@ -50,7 +50,7 @@ function load(path) {
 
 stubs['utils/upgrade-budget'] = load('utils/upgrade-budget');
 stubs['creep/body-builder'] = load('creep/body-builder');
-const {sampleUpgradeSurplus, getWantedUpgradeParts, mayUpgrade} = stubs['utils/upgrade-budget'];
+const {sampleUpgradeSurplus, getWantedUpgradeParts, mayUpgrade, getAllowedWork, WORK_SURPLUS} = stubs['utils/upgrade-budget'];
 const UpgraderSpawnRole = load('spawn-role/upgrader').default;
 const BuilderRole = load('role/builder').default;
 const UpgraderRole = load('role/upgrader').default;
@@ -229,19 +229,12 @@ test('surplus builders are recycled one at a time', () => {
 	assert.deepEqual(recycledBuilders({surplus: 6}), ['a']);
 });
 
-test('RCL 8, RCL 3 and funnelled-to rooms keep their rules', () => {
+test('RCL 8 and RCL 3 rooms keep their rules', () => {
 	assert.deepEqual(recycledBuilders({level: 8, stored: 24_000}), ['a', 'b', 'c']);
 	assert.deepEqual(recycledBuilders({level: 8, stored: 26_000}), []);
 	assert.deepEqual(recycledBuilders({level: 3, stored: 24_000}), ['a', 'b', 'c']);
 	assert.equal(role.getUpgraderAmount(makeRoom({level: 8, stored: 250_000})), 1);
 	assert.equal(role.getUpgraderAmount(makeRoom({level: 3, stored: 60_000})), 2);
-
-	funnelTarget = 'W1N1';
-	const room = {level: 6, stored: 90_000};
-	const funnelled = () => Object.assign(makeRoom(room), {terminal: {}});
-	assert.equal(role.getUpgraderAmount(funnelled()), 2);
-	assert.deepEqual(role.getSpawnOptions(funnelled()), [{priority: 3, weight: 1}]);
-	funnelTarget = null;
 });
 
 // Counts the ticks out of 100 in which upgraders may upgrade.
@@ -280,12 +273,89 @@ test('rooms without an upgrade budget never pause', () => {
 	const setup = {stored: 1000, surplus: 0, upgraders: [creep(20)]};
 	assert.equal(upgradingTicks({...setup, level: 3}), 100);
 	assert.equal(upgradingTicks({...setup, level: 8}), 100);
+});
 
-	funnelTarget = 'W1N1';
-	assert.equal(upgradingTicks({...setup, level: 6}, room => {
+test('funnelled-to rooms use the same budget as other rooms', () => {
+	const withTerminal = room => {
 		room.terminal = {};
-	}), 100);
+	};
+
+	for (const level of [6, 7]) {
+		for (const stored of [5000, (RESERVES[level] + 5000) / 2, RESERVES[level], 150_000]) {
+			const setup = {level, stored, surplus: 10, upgraders: [creep(8)]};
+			const terminalRoom = () => Object.assign(makeRoom(setup), {terminal: {}});
+			const behaviour = target => {
+				funnelTarget = target;
+				Game.time = 1000;
+				const result = [
+					role.getUpgraderAmount(terminalRoom()),
+					role.getSpawnOptions(terminalRoom()),
+					upgradingTicks(setup, withTerminal),
+				];
+				funnelTarget = null;
+
+				return result;
+			};
+
+			assert.deepEqual(behaviour('W1N1'), behaviour(null), `RCL ${level}, ${stored}`);
+		}
+	}
+});
+
+// A funnelled-to room without a sender, with an income of 20 per tick and
+// builders that use 30 per tick whenever surplus work is allowed.
+function simulate(level, shipment) {
+	funnelTarget = 'W1N1';
+	Game.time = 1000;
+	// Builders start on surplus work halfway to the reserve.
+	let stored = (RESERVES[level] + 5000) / 2;
+	const room = Object.assign(makeRoom({level}), {terminal: {}, getEffectiveAvailableEnergy: () => stored});
+	delete room.memory.upgradeBudget;
+	let upgraders = [];
+	const result = {upgraded: 0, lowest: stored, longestPause: 0};
+	const parts = () => _.sum(upgraders, upgrader => upgrader.getActiveBodyparts());
+	let built = 0;
+	let pause = 0;
+
+	for (let tick = 0; tick < 20_000; tick++, Game.time++) {
+		spend(built, 0, result.upgraded);
+		sampleUpgradeSurplus(room);
+		stored += 20;
+		if (tick % 500 === 0) stored += shipment;
+
+		upgraders = upgraders.filter(upgrader => upgrader.dies > tick);
+		room.creepsByRole.upgrader = upgraders;
+		const missing = Math.ceil(getWantedUpgradeParts(room) - parts());
+		if (tick % 100 === 0 && missing >= 2) upgraders.push(creep(missing, {dies: tick + 1500}));
+
+		if (getAllowedWork(room) === WORK_SURPLUS) {
+			const energy = Math.min(30, stored);
+			stored -= energy;
+			built += energy;
+		}
+
+		const energy = mayUpgrade(room) ? Math.min(stored, parts()) : 0;
+		stored -= energy;
+		result.upgraded += energy;
+
+		pause = energy > 0 || tick < 3000 ? 0 : pause + 1;
+		result.longestPause = Math.max(result.longestPause, pause);
+		result.lowest = Math.min(result.lowest, stored);
+	}
+
 	funnelTarget = null;
+
+	return result;
+}
+
+test('a funnelled-to room keeps upgrading while builders have work, and uses what arrives', () => {
+	for (const level of [6, 7]) {
+		const alone = simulate(level, 0);
+		assert.ok(alone.longestPause < 2000, `RCL ${level}: paused for ${alone.longestPause}`);
+		assert.ok(alone.lowest >= 10_000, `RCL ${level}: lowest ${alone.lowest}`);
+
+		const supplied = simulate(level, 5000);
+		assert.ok(supplied.upgraded > alone.upgraded, `RCL ${level}: ${supplied.upgraded} <= ${alone.upgraded}`);	}
 });
 
 test('a paused upgrader moves into range but does not upgrade', () => {

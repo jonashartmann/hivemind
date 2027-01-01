@@ -6,7 +6,6 @@
  */
 
 import cache from 'utils/cache';
-import container from 'utils/container';
 import {encodePosition} from 'utils/serialization';
 import {ENEMY_STRENGTH_NONE} from 'room-defense';
 
@@ -36,25 +35,20 @@ declare global {
 	}
 }
 
-function hasMeasurableSurplus(room: Room): boolean {
+/**
+ * Checks if upgrading in this room is sized by its energy surplus.
+ */
+export function usesUpgradeBudget(room: Room): boolean {
 	const level = room.controller.level;
 
 	return level >= 4 && level < 8 && Boolean(room.storage || room.terminal);
 }
 
 /**
- * Checks if upgrading in this room is sized by its energy surplus.
- */
-export function usesUpgradeBudget(room: Room): boolean {
-	return hasMeasurableSurplus(room)
-		&& !(room.terminal && container.get('FunnelManager').isFunnelingTo(room.name));
-}
-
-/**
  * Updates the room's average energy surplus per tick.
  */
 export function sampleUpgradeSurplus(room: Room) {
-	if (!hasMeasurableSurplus(room)) return;
+	if (!usesUpgradeBudget(room)) return;
 
 	const last = room.memory.upgradeBudget;
 	const ticks = last ? Game.time - last.time : 0;
