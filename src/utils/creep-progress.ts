@@ -72,6 +72,36 @@ const UNTRACKED_ROLES = new Set([
 	'dismantler',
 ]);
 
+// Samples per home room and role, and how many of them found the creep without work.
+type WorkSamples = Record<string, Record<string, {all: number; idle: number}>>;
+let workSamples: WorkSamples = {};
+// Missing until the first sample after a global reset.
+let workSince: number;
+
+export function getHomeRoom(creep: Creep): string {
+	return creep.memory.singleRoom || creep.memory.sourceRoom || creep.pos.roomName;
+}
+
+function countSample(creep: Creep, isIdle: boolean) {
+	if (workSince === undefined) workSince = Game.time;
+	const home = getHomeRoom(creep);
+	if (!workSamples[home]) workSamples[home] = {};
+	if (!workSamples[home][creep.memory.role]) workSamples[home][creep.memory.role] = {all: 0, idle: 0};
+	const count = workSamples[home][creep.memory.role];
+	count.all++;
+	if (isIdle) count.idle++;
+}
+
+/**
+ * Returns the work samples collected since the last call, and starts over.
+ */
+export function takeWorkSamples(): {since: number; rooms: WorkSamples} {
+	const result = {since: workSince ?? Game.time, rooms: workSamples};
+	workSamples = {};
+	workSince = Game.time;
+	return result;
+}
+
 function isInRange(pos: RoomPosition, goal: Goal): boolean {
 	return pos.getRangeTo(goal.pos) <= goal.range;
 }
@@ -193,6 +223,7 @@ export function trackProgress(creep: Creep) {
 	const order = getOrder(creep);
 	const moved = !creep.pos.isEqualTo(state.pos);
 	const previousStuck = state.stuck;
+	let isWithoutWork = false;
 
 	// Waiting for fatigue to wear off is part of moving.
 	const isTired = !moved && creep.fatigue > 0 && creep.getActiveBodyparts(MOVE) > 0;
@@ -222,10 +253,12 @@ export function trackProgress(creep: Creep) {
 		state.idle = 0;
 	}
 	else {
+		isWithoutWork = true;
 		state.idle += SAMPLE_INTERVAL;
 		if (state.idle >= IDLE_TICKS) state.stuck = 0;
 	}
 
+	countSample(creep, isWithoutWork);
 	state.time = Game.time;
 	state.pos = creep.pos;
 	state.used = used;
