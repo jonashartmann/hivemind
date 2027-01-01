@@ -1,8 +1,10 @@
 /* global PathFinder Room RoomPosition CREEP_LIFE_TIME FIND_MY_CREEPS FIND_MY_SPAWNS
 TERRAIN_MASK_WALL STRUCTURE_ROAD FIND_CONSTRUCTION_SITES STRUCTURE_RAMPART */
+/* global SOURCE_ENERGY_CAPACITY ENERGY_REGEN_TIME */
 
 import cache from 'utils/cache';
 import container from 'utils/container';
+import cpuBudget from 'utils/cpu-budget';
 import Process from 'process/process';
 import hivemind from 'hivemind';
 import interShard from 'intershard';
@@ -131,17 +133,14 @@ export default class ExpandProcess extends Process {
 		const shardMemory = interShard.getLocalMemory();
 		const mayHaveMoreRooms = !maxRooms || (shardMemory.info && shardMemory.info.ownedRooms < maxRooms);
 
-		const cpuStats = this.getCpuStats();
-
-		const mayClaim = hasFreeControlLevels
-			&& mayHaveMoreRooms
-			&& cpuStats.shortTermCpuUsage < cpuStats.cpuLimit
-			&& cpuStats.longTermCpuUsage < cpuStats.cpuLimit;
 		// Remote rooms, and therefore their CPU cost, are unknown without segments.
-		if (!mayClaim || !hivemind.segmentMemory.isReady()) return false;
+		if (!hasFreeControlLevels || !mayHaveMoreRooms || !hivemind.segmentMemory.isReady()) return false;
 
 		const budget = this.getCpuBudget();
-		if (!budget) return true;
+		if (!budget) {
+			const cpuStats = this.getCpuStats();
+			return cpuStats.shortTermCpuUsage < cpuStats.cpuLimit && cpuStats.longTermCpuUsage < cpuStats.cpuLimit;
+		}
 
 		if (budget.allowed !== lastCpuBudgetAllowed) {
 			lastCpuBudgetAllowed = budget.allowed;
@@ -149,6 +148,7 @@ export default class ExpandProcess extends Process {
 				'CPU for claiming a room: average', budget.average.toFixed(2),
 				'+ growth', budget.growth.toFixed(2),
 				'+ new room', budget.roomCost.toFixed(2),
+				'- released', budget.released.toFixed(2),
 				'/ limit', Game.cpu.limit,
 				budget.allowed ? '=> allowed' : '=> not allowed',
 			);
@@ -158,23 +158,18 @@ export default class ExpandProcess extends Process {
 	}
 
 	/**
-	 * Gets CPU use of each owned room, including its share of remote mining.
+	 * Gets CPU of remote rooms that bring much less energy for it than a new room.
 	 */
-	getRoomCpuUsage(): Record<string, number> {
-		const usage: Record<string, number> = {};
-		for (const room of Game.myRooms) {
-			usage[room.name] = Game.operationsByType.room[`room:${String(room.name)}`]?.getStat('cpu') ?? 0;
-		}
-
+	getReleasableCpu(newRoomReturn: number): number {
+		const prioritizer = container.get('RemoteMinePrioritizer');
+		let released = 0;
 		for (const operation of Object.values(Game.operationsByType.mining)) {
-			const locations = operation.getMiningLocationsByRoom();
-			const sourceCount = Object.values(locations).flat().length;
-			for (const roomName in locations) {
-				if (roomName in usage) usage[roomName] += operation.getStat('cpu') * locations[roomName].length / sourceCount;
-			}
+			const value = prioritizer.getMeasuredReturn(operation.getRoom());
+			// The factor covers the creeps of an own room.
+			if (value !== null && value * 1.5 < newRoomReturn) released += operation.getStat('cpu');
 		}
 
-		return usage;
+		return released;
 	}
 
 	/**
@@ -187,22 +182,15 @@ export default class ExpandProcess extends Process {
 	 *   The result, or null if there is no developed room to measure.
 	 */
 	getCpuBudget(abandonedRoom?: string) {
-		const usage = this.getRoomCpuUsage();
-		const rooms = Game.myRooms.filter(room => room.name !== abandonedRoom);
-		const isDeveloped = (room: Room) => room.controller.level >= 4 && Boolean(room.storage);
-		const developedCosts = rooms.filter(room => isDeveloped(room)).map(room => usage[room.name]);
-		if (developedCosts.length === 0) return null;
+		const cost = cpuBudget.getNewRoomCost(abandonedRoom);
+		if (!cost) return null;
 
-		const roomCost = Math.max(...developedCosts);
-		let growth = 0;
-		for (const room of rooms) {
-			if (!isDeveloped(room)) growth += Math.max(0, roomCost - usage[room.name]);
-		}
-
+		const {roomCost, growth, sources} = cost;
+		const released = this.getReleasableCpu(sources * SOURCE_ENERGY_CAPACITY / ENERGY_REGEN_TIME / roomCost);
 		const average = Math.max(stats.getStat('cpu_total', 1000), stats.getStat('cpu_total', 10_000))
-			- (usage[abandonedRoom] ?? 0);
+			- (abandonedRoom ? cpuBudget.getOwnRoomCpu(abandonedRoom) : 0);
 
-		return {average, growth, roomCost, allowed: average + growth + roomCost <= Game.cpu.limit};
+		return {average, growth, roomCost, released, allowed: cpuBudget.fitsShare(average + growth + roomCost - released)};
 	}
 
 	/**
@@ -665,6 +653,9 @@ export default class ExpandProcess extends Process {
 
 		// Only give up a room if we need more CPU or have too many rooms allocated.
 		if (Game.myRooms.length <= (settings.get('maxOwnedRooms') ?? Infinity)) {
+			// Remote rooms are cut first.
+			if (Memory.strategy.remoteHarvesting?.rooms.length > 0) return;
+
 			const cpuStats = this.getCpuStats();
 			if (cpuStats.shortTermCpuUsage < cpuStats.cpuLimit) return;
 			if (cpuStats.longTermCpuUsage < cpuStats.cpuLimit) return;
