@@ -1,6 +1,7 @@
 /* global PWR_OPERATE_SPAWN POWER_INFO */
 
 import container from 'utils/container';
+import cpuBudget from 'utils/cpu-budget';
 import hivemind from 'hivemind';
 import Process from 'process/process';
 import RemoteMiningOperation from 'operation/remote-mining';
@@ -91,15 +92,13 @@ export default class RemoteMiningProcess extends Process {
 		if (bucket === null || cpu === null) return;
 
 		const count = memory.currentCount;
-		const roomCost = this.getRoomCpuCost();
-		// The room added last may not show in the average yet.
-		const addedRooms = Game.time - (memory.lastIncrease ?? Number.NEGATIVE_INFINITY) < 2000 ? 2 : 1;
+		const roomCost = cpuBudget.getRoomCpuCost();
 		let newCount = count;
-		if (count < availableHarvestRoomCount && bucket >= 9500 && cpu + (addedRooms * roomCost) <= 0.9 * Game.cpu.limit) {
+		if (count < availableHarvestRoomCount && bucket >= 9500 && cpuBudget.fitsRemoteRoom(cpu, roomCost)) {
 			newCount = count + 1;
 			memory.lastIncrease = Game.time;
 		}
-		else if (bucket <= 8000 && Game.cpu.bucket <= bucket) {
+		else if (bucket <= cpuBudget.lowBucket && Game.cpu.bucket <= bucket) {
 			// Start from the rooms in use, so the first cut has an effect.
 			newCount = Math.max(0, Math.min(count, availableHarvestRoomCount) - 1);
 		}
@@ -109,18 +108,6 @@ export default class RemoteMiningProcess extends Process {
 		memory.currentCount = newCount;
 		memory.lastCheck = Game.time;
 		hivemind.log('strategy').info('Remote mining rooms:', count, '->', newCount, 'of', availableHarvestRoomCount, '- bucket', bucket.toFixed(0), 'CPU', cpu.toFixed(2), 'room cost', roomCost.toFixed(2));
-	}
-
-	/**
-	 * Estimates the CPU one more remote mining room will use.
-	 */
-	getRoomCpuCost(): number {
-		const operations = Object.values(Game.operationsByType.mining ?? {});
-		// Young operations have not paid for all their creeps and travel yet.
-		const established = operations.filter(operation => operation.getAge() >= 1000);
-		if (established.length === 0) return Math.max(0, ...operations.map(operation => operation.getStat('cpu')));
-
-		return _.sum(established, operation => operation.getStat('cpu')) / established.length;
 	}
 
 	/**

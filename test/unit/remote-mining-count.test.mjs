@@ -15,6 +15,7 @@ function load(path, modules = {}) {
 }
 
 const stats = load('../../src/utils/stats.ts');
+const cpuBudget = load('../../src/utils/cpu-budget.ts', {'utils/stats': stats});
 
 // A bot with CPU limit 20, running the process every 50 ticks like the kernel does.
 const setup = ({count = 5, available = 10, myRooms = 2, operations = [{cpu: 1.5, age: 5000}]} = {}) => {
@@ -25,6 +26,7 @@ const setup = ({count = 5, available = 10, myRooms = 2, operations = [{cpu: 1.5,
 			getRoomsToMine: max => ({rooms: Array.from({length: Math.min(max, available)}, (_, i) => `W${i}N1`), maxRooms: available}),
 		})},
 		'utils/stats': stats,
+		'utils/cpu-budget': cpuBudget,
 	});
 	globalThis.Memory = {strategy: {remoteHarvesting: {currentCount: count, lastCheck: 0, rooms: []}}};
 	globalThis.Game = {
