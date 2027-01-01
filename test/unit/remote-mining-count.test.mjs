@@ -18,7 +18,7 @@ const stats = load('../../src/utils/stats.ts');
 const cpuBudget = load('../../src/utils/cpu-budget.ts', {'utils/stats': stats});
 
 // A bot with CPU limit 20, running the process every 50 ticks like the kernel does.
-const setup = ({count = 5, available = 10, myRooms = 2, operations = [{cpu: 1.5, age: 5000}]} = {}) => {
+const setup = ({count = 5, available = 10, myRooms = 2, operations = [{cpu: 1.5, age: 5000}], ownRooms} = {}) => {
 	const logs = [];
 	const RemoteMiningProcess = load('../../src/process/strategy/mining.ts', {
 		hivemind: {log: () => ({info: (...args) => logs.push(args.join(' '))})},
@@ -32,9 +32,11 @@ const setup = ({count = 5, available = 10, myRooms = 2, operations = [{cpu: 1.5,
 	globalThis.Game = {
 		time: 0,
 		cpu: {limit: 20, bucket: 10_000},
-		myRooms: Array.from({length: myRooms}),
+		// Without `ownRooms` there is no developed room, so nothing is reserved.
+		myRooms: ownRooms ?? Array.from({length: myRooms}, () => ({controller: {level: 1}})),
+		rooms: {},
 		notify() {},
-		operationsByType: {mining: Object.fromEntries(operations.map(({cpu, age}, i) => [`mine:${i}`, {getStat: () => cpu, getAge: () => age}]))},
+		operationsByType: {room: Object.fromEntries((ownRooms ?? []).map(room => [`room:${room.name}`, {getStat: () => room.cpu}])), mining: Object.fromEntries(operations.map(({cpu, age}, i) => [`mine:${i}`, {getStat: () => cpu, getAge: () => age}]))},
 	};
 	const process = Object.assign(Object.create(RemoteMiningProcess.prototype), {manageOperations() {}});
 	const memory = Memory.strategy.remoteHarvesting;
@@ -169,4 +171,53 @@ test('does not swing between cutting and growing', () => {
 
 	assert.ok(recovered);
 	assert.ok([5, 6].includes(memory.currentCount), `${memory.currentCount} rooms after ${cuts} cuts: ${logs.join('; ')}`);
+});
+
+const ownRoom = (name, cpu, storage = {}) => ({name, cpu, storage, controller: {level: 4}, sources: [1, 2]});
+
+test('makes way for a running expansion', () => {
+	const expanding = cpu => {
+		const {run} = setup({ownRooms: [ownRoom('W1N1', 3), ownRoom('W2N2', 1)]});
+		// Both rooms are developed, so only the target's 3 CPU are reserved.
+		Memory.strategy.expand = {currentTarget: {roomName: 'W9N9'}};
+		return run(7000, 10_000, cpu);
+	};
+
+	const changes = expanding(17);
+	assert.deepEqual(changes.map(([, count]) => count), [4, 3, 2]);
+	assert.equal(changes[1][0] - changes[0][0], 2000);
+	assert.deepEqual(expanding(14), []);
+});
+
+test('keeps the bucket up while a new room grows', () => {
+	for (const [rise, minimum] of [[10_000, 9000], [3000, 5000]]) {
+		const ownRooms = [ownRoom('W1N1', 3), ownRoom('W3N3', 3)];
+		const {memory, tick} = setup({count: 6, available: 7, operations: [{cpu: 1, age: 5000}], ownRooms});
+		const newRoom = ownRoom('W2N2', 0, null);
+		const mined = [];
+		let bucket = 10_000;
+		let lowest = bucket;
+		let lastChange = 0;
+		for (let time = 0; time < 60_000; time++) {
+			if (time === 7000) Memory.strategy.expand = {currentTarget: {roomName: 'W2N2'}};
+			if (time === 10_000) {
+				ownRooms.push(newRoom);
+				Game.operationsByType.room['room:W2N2'] = {getStat: () => newRoom.cpu};
+				Game.rooms.W2N2 = {isMine: () => true};
+			}
+
+			newRoom.cpu = Math.max(0, Math.min(3, 3 * (time - 10_000) / rise));
+			const expansionCreeps = time >= 10_000 && time < 25_000 ? 1.2 : 0;
+			const cpu = 11.5 + (mined[time - 1000] ?? 6) + newRoom.cpu + expansionCreeps;
+			const before = memory.currentCount;
+			tick(bucket, cpu);
+			mined.push(memory.currentCount);
+			if (memory.currentCount !== before) lastChange = time;
+			bucket = Math.max(0, Math.min(10_000, bucket + 20 - cpu - 1.5));
+			lowest = Math.min(lowest, bucket);
+		}
+
+		assert.ok(lowest > minimum, `bucket down to ${lowest} when rising over ${rise}`);
+		assert.ok(lastChange < 50_000, `count changed at ${lastChange}`);
+	}
 });

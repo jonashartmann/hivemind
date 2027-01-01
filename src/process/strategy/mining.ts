@@ -104,12 +104,17 @@ export default class RemoteMiningProcess extends Process {
 
 		const count = memory.currentCount;
 		const roomCost = cpuBudget.getRoomCpuCost();
+		const reserved = cpuBudget.getReservedCpu();
 		let newCount = count;
-		if (count < availableHarvestRoomCount && bucket >= 9500 && cpuBudget.fitsRemoteRoom(cpu, roomCost)) {
+		if (count < availableHarvestRoomCount && bucket >= 9500 && cpuBudget.fitsRemoteRoom(cpu + reserved, roomCost)) {
 			newCount = count + 1;
 			memory.lastIncrease = Game.time;
 		}
-		else if (bucket <= cpuBudget.lowBucket && Game.cpu.bucket <= bucket) {
+		else if (
+			(bucket <= cpuBudget.lowBucket && Game.cpu.bucket <= bucket)
+			// Make way for a new own room. A cut takes 2000 ticks to show in the average.
+			|| (reserved > 0 && !cpuBudget.fitsShare(cpu + reserved) && Game.time - memory.lastCheck >= 2000)
+		) {
 			// Start from the rooms in use, so the first cut has an effect.
 			newCount = Math.max(0, Math.min(count, availableHarvestRoomCount) - 1);
 		}
@@ -118,7 +123,7 @@ export default class RemoteMiningProcess extends Process {
 
 		memory.currentCount = newCount;
 		memory.lastCheck = Game.time;
-		hivemind.log('strategy').info('Remote mining rooms:', count, '->', newCount, 'of', availableHarvestRoomCount, '- bucket', bucket.toFixed(0), 'CPU', cpu.toFixed(2), 'room cost', roomCost.toFixed(2));
+		hivemind.log('strategy').info('Remote mining rooms:', count, '->', newCount, 'of', availableHarvestRoomCount, '- bucket', bucket.toFixed(0), 'CPU', cpu.toFixed(2), 'room cost', roomCost.toFixed(2), 'reserved', reserved.toFixed(2));
 	}
 
 	/**

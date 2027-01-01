@@ -1,7 +1,9 @@
 import stats from 'utils/stats';
 
-// A remote mining room only fits below this share of the CPU limit.
+// Planned CPU use stays below this share of the limit, as not all of it is recorded.
 const maxCpuShare = 0.9;
+
+const isDeveloped = (room: Room) => room.controller.level >= 4 && Boolean(room.storage);
 
 const cpuBudget = {
 	// At this bucket average or below, CPU use has to go down.
@@ -27,7 +29,56 @@ const cpuBudget = {
 		const lastIncrease = Memory.strategy?.remoteHarvesting?.lastIncrease ?? Number.NEGATIVE_INFINITY;
 		const addedRooms = Game.time - lastIncrease < 2000 ? 2 : 1;
 
-		return cpu + (addedRooms * roomCost) <= maxCpuShare * Game.cpu.limit;
+		return cpuBudget.fitsShare(cpu + (addedRooms * roomCost));
+	},
+
+	fitsShare(cpu: number): boolean {
+		return cpu <= maxCpuShare * Game.cpu.limit;
+	},
+
+	/**
+	 * CPU of an own room's operation, without its remote rooms.
+	 */
+	getOwnRoomCpu(roomName: string): number {
+		return Game.operationsByType.room[`room:${roomName}`]?.getStat('cpu') ?? 0;
+	},
+
+	/**
+	 * Estimates the CPU of one more own room, and what young rooms still need to
+	 * get there. Remote rooms are left out, as they are chosen by return.
+	 *
+	 * @param {string} abandonedRoom
+	 *   Name of a room to leave out, as if we had given it up already.
+	 *
+	 * @return {object}
+	 *   The result, or null if there is no developed room to measure.
+	 */
+	getNewRoomCost(abandonedRoom?: string): {roomCost: number; growth: number; sources: number} | null {
+		const rooms = Game.myRooms.filter(room => room.name !== abandonedRoom);
+		const developed = rooms.filter(room => isDeveloped(room));
+		if (developed.length === 0) return null;
+
+		const roomCost = Math.max(...developed.map(room => cpuBudget.getOwnRoomCpu(room.name)));
+		const costliest = developed.find(room => cpuBudget.getOwnRoomCpu(room.name) === roomCost);
+		let growth = 0;
+		for (const room of rooms) {
+			if (!isDeveloped(room)) growth += Math.max(0, roomCost - cpuBudget.getOwnRoomCpu(room.name));
+		}
+
+		return {roomCost, growth, sources: costliest.sources.length};
+	},
+
+	/**
+	 * CPU that remote rooms have to leave free for own rooms.
+	 */
+	getReservedCpu(): number {
+		const cost = cpuBudget.getNewRoomCost();
+		if (!cost) return 0;
+
+		const target = Memory.strategy?.expand?.currentTarget?.roomName;
+		const isClaiming = target && !Game.rooms[target]?.isMine();
+
+		return cost.growth + (isClaiming ? cost.roomCost : 0);
 	},
 
 	isCpuShort(): boolean {
