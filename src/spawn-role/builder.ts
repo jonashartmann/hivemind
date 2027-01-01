@@ -3,11 +3,26 @@
 
 import BodyBuilder, {MOVEMENT_MODE_ROAD} from 'creep/body-builder';
 import cache from 'utils/cache';
+import hivemind from 'hivemind';
 import SpawnRole from 'spawn-role/spawn-role';
 import {ENEMY_STRENGTH_NORMAL} from 'room-defense';
+import {
+	BUILDER_MIN_STORED_ENERGY,
+	calculateUpgradeParts,
+	getAllowedWork,
+	getUpgradeReserve,
+	hasEnergyBudget,
+	isSmallGap,
+	isThreatenedByPlayer,
+	USEFUL_SITES,
+	WORK_SURPLUS,
+	WORK_URGENT,
+} from 'utils/upgrade-budget';
 
 // About 3 builders at RCL 3.
 const BASE_BUILDER_WORK_PARTS = 10;
+// Enough to keep ramparts, containers and roads from decaying.
+const UPKEEP_WORK_PARTS = 5;
 
 interface BuilderSpawnOption extends SpawnOption {
 	size: number;
@@ -30,6 +45,7 @@ export default class BuilderSpawnRole extends SpawnRole {
 			});
 
 			if (numberWorkParts >= maxWorkParts) return [];
+			if (hasEnergyBudget(room)) return this.getBudgetedOptions(room, maxWorkParts, numberWorkParts);
 
 			const availableEnergy = room.getEffectiveAvailableEnergy();
 			// @todo Use target wall health to determine if we need stronger ramparts.
@@ -52,6 +68,82 @@ export default class BuilderSpawnRole extends SpawnRole {
 	}
 
 	/**
+	 * Gets spawn options for a room where stored energy pays for building.
+	 *
+	 * @param {Room} room
+	 *   The room to add spawn options for.
+	 * @param {number} wanted
+	 *   The number of WORK parts wanted.
+	 * @param {number} existing
+	 *   The number of WORK parts builders have already.
+	 */
+	getBudgetedOptions(room: Room, wanted: number, existing: number): BuilderSpawnOption[] {
+		const isThreatened = this.isThreatened(room);
+		const missing = wanted - existing;
+		if (!isThreatened && existing > 0 && isSmallGap(missing, wanted)) return [];
+
+		// Like budgeted upgraders, unless there is something that should be done soon.
+		let priority = existing > 0 ? 2 : 3;
+		if (isThreatened || (getAllowedWork(room) !== WORK_URGENT && this.hasUsefulWork(room))) priority = 4;
+
+		return [{
+			priority,
+			weight: 0.5,
+			size: isThreatened ? null : Math.ceil(missing),
+		}];
+	}
+
+	isThreatened(room: Room): boolean {
+		return isThreatenedByPlayer(room) || room.defense.getEnemyStrength() >= ENEMY_STRENGTH_NORMAL;
+	}
+
+	// Builders ignore ramparts above this. Walls are not checked.
+	needsRampartWork(room: Room): boolean {
+		return this.getLowestRampartValue(room) < room.defense.getDesiredWallStrength() * 0.9;
+	}
+
+	hasUsefulWork(room: Room): boolean {
+		return room.find(FIND_MY_CONSTRUCTION_SITES).some(site => USEFUL_SITES.has(site.structureType))
+			|| (this.needsRampartWork(room) && this.getLowestRampartValue(room) < hivemind.settings.get('maxWallHealth')[4])
+			|| room.defense.needsCoreRamparts();
+	}
+
+	/**
+	 * Gets wanted WORK parts for a room with an energy budget and no threat.
+	 *
+	 * @param {Room} room
+	 *   The room to check.
+	 *
+	 * @return {number}
+	 *   The number of work parts needed.
+	 */
+	getPeacefulWorkParts(room: Room): number {
+		const allowed = getAllowedWork(room);
+		if (allowed === WORK_URGENT) return UPKEEP_WORK_PARTS;
+
+		const numberConstructionSites = room.find(FIND_MY_CONSTRUCTION_SITES).length;
+		const needsRampartWork = this.needsRampartWork(room);
+		const hasUsefulWork = this.hasUsefulWork(room);
+		const hasSurplusWork = allowed === WORK_SURPLUS && (numberConstructionSites > 0 || needsRampartWork);
+		if (!hasUsefulWork && !hasSurplusWork) return UPKEEP_WORK_PARTS;
+
+		const baseParts = BASE_BUILDER_WORK_PARTS + (_.size(room.roomPlanner.getLocations('rampart')) / 10);
+		const siteParts = numberConstructionSites / 2;
+		const stored = room.getEffectiveAvailableEnergy();
+		const rampartFactor = room.terminal && needsRampartWork && stored > 10_000 ? 2.5 : 1;
+
+		// Spend half of the surplus, which leaves the other half for upgrading.
+		// Repairing uses 1 energy per WORK part and tick.
+		const reserve = getUpgradeReserve(room);
+		const surplusParts = Math.max(UPKEEP_WORK_PARTS, Math.min(
+			calculateUpgradeParts(Math.max(stored, reserve), reserve, room.memory.upgradeBudget?.surplus || 0, 0.5),
+			(baseParts * rampartFactor) + siteParts,
+		));
+
+		return hasUsefulWork ? Math.max(baseParts + siteParts, surplusParts) : surplusParts;
+	}
+
+	/**
 	 * Determine how many work parts we need on builders in this room.
 	 *
 	 * @param {Room} room
@@ -70,7 +162,8 @@ export default class BuilderSpawnRole extends SpawnRole {
 		}
 
 		const availableEnergy = room.getEffectiveAvailableEnergy();
-		if (hasStorage && availableEnergy < 5000) {
+		const isBudgeted = hasEnergyBudget(room);
+		if (hasStorage && (isBudgeted ? availableEnergy <= BUILDER_MIN_STORED_ENERGY : availableEnergy < 5000)) {
 			// Wait for room economy to kick in a little.
 			return 0;
 		}
@@ -79,6 +172,9 @@ export default class BuilderSpawnRole extends SpawnRole {
 			// No need for builders if there's no plan.
 			return 0;
 		}
+
+		// With a threat, budgeted rooms follow the rules below.
+		if (isBudgeted && !this.isThreatened(room)) return this.getPeacefulWorkParts(room);
 
 		if (room.isEvacuating()) {
 			// Just spawn a small builder for keeping roads intact.
@@ -124,7 +220,10 @@ export default class BuilderSpawnRole extends SpawnRole {
 
 		// Add more builders if we have a terminal, but ramparts are too low to
 		// reasonably protect the room.
-		if (room.terminal && this.getLowestRampartValue(room) < 3_000_000 && availableEnergy > 10_000) {
+		if (
+			room.terminal && availableEnergy > 10_000
+			&& (isBudgeted ? this.needsRampartWork(room) : this.getLowestRampartValue(room) < 3_000_000)
+		) {
 			maxWorkParts *= 2.5;
 		}
 
