@@ -71,3 +71,63 @@ test('a room with harvest priority 0 does not use a slot', () => {
 	assert.deepEqual(prioritizer.getRoomsToMine(20), {rooms: ['B', 'C', 'D', 'E'], maxRooms: 4});
 	priorities.A = 5;
 });
+
+// Rooms in selection order, for the given operations and memory. Operations give
+// their net energy per CPU and are old enough to be measured, unless in `young`.
+const select = (roomPriorities, {inUse = [], measured = {}, young = {}, stored = {}}, maxAmount) => {
+	const operation = (age, energy) => ({getAge: () => age, getStat: type => (type === 'cpu' ? 1 : energy)});
+	roomFilter = null;
+	Game.operationsByType.mining = Object.fromEntries([
+		...Object.entries(measured).map(([roomName, energy]) => [`mine:${roomName}`, operation(3000, energy)]),
+		...Object.entries(young).map(([roomName, energy]) => [`mine:${roomName}`, operation(2999, energy)]),
+	]);
+	const returns = Object.fromEntries(Object.entries(stored).map(([roomName, value]) => [roomName, {value, time: 0}]));
+	Memory.strategy = {remoteHarvesting: {rooms: inUse, returns}};
+
+	return new RemoteMinePrioritizer({
+		getAllKnownRooms: () => Object.keys(roomPriorities),
+		getHarvestPriority: roomName => roomPriorities[roomName],
+		getOrigin: () => 'W1N1',
+	}, {getAllSquads: () => ({})}).getRoomsToMine(maxAmount).rooms;
+};
+
+const four = {A: 5, B: 4, C: 3, D: 2};
+const all = ['A', 'B', 'C', 'D'];
+
+test('a cut drops the room with the lowest return, even with the best priority', () => {
+	const measured = {A: 1, B: 5, C: 6, D: 7};
+	assert.deepEqual(select(four, {inUse: all, measured}, 3), ['D', 'C', 'B']);
+});
+
+test('all available rooms are mined, whatever their return', () => {
+	const measured = {A: -5, B: -1, C: 0, D: 2};
+	assert.deepEqual(select(four, {measured}, 4).sort(), all);
+	assert.deepEqual(select(four, {measured}, 20).sort(), all);
+});
+
+test('growing adds the unused room with the highest value', () => {
+	// B has a higher priority than C, but its stored return is below C's estimate.
+	assert.deepEqual(select(four, {inUse: ['A'], measured: {A: 5}, stored: {B: 1}}, 2), ['A', 'C']);
+	assert.deepEqual(select(four, {inUse: ['A'], measured: {A: 5}, stored: {B: 1, D: 6}}, 2), ['A', 'D']);
+});
+
+test('a young operation is not judged by its own numbers', () => {
+	const state = {inUse: all, young: {A: -100}, measured: {B: 1, C: 6, D: 7}};
+	assert.deepEqual(select(four, state, 3).sort(), ['A', 'C', 'D']);
+});
+
+test('an unused room has to be clearly better to replace one in use', () => {
+	const state = {inUse: ['A', 'B'], measured: {A: 20, B: 10}};
+	const three = {A: 5, B: 4, C: 3};
+	assert.deepEqual(select(three, {...state, stored: {C: 14}}, 2), ['A', 'B']);
+	assert.deepEqual(select(three, {...state, stored: {C: 16}}, 2), ['A', 'C']);
+});
+
+test('a room in use goes before an unused one with the same negative return', () => {
+	assert.deepEqual(select({A: 5, B: 4}, {inUse: ['B'], measured: {B: -2}, stored: {A: -2}}, 1), ['B']);
+});
+
+test('with only negative known returns, unmeasured rooms go first by priority', () => {
+	const state = {inUse: ['A'], measured: {A: -1}, stored: {B: -1}};
+	assert.deepEqual(select({A: 5, B: 4, C: 2, D: 3}, state, 4), ['D', 'C', 'A', 'B']);
+});
