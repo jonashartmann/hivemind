@@ -32,7 +32,10 @@ globalThis.Game = {
 	myRooms: [home],
 	spawns: {Spawn1: {pos: {roomName: 'W1N1'}, isOperational: () => true}},
 	powerCreeps: {},
+	operationsByType: {mining: {}},
 };
+globalThis.Memory = {strategy: {}};
+globalThis.RESOURCE_ENERGY = 'energy';
 
 // Candidates in descending priority.
 const priorities = {A: 5, B: 4, C: 3, D: 2, E: 1};

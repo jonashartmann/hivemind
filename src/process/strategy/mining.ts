@@ -17,9 +17,14 @@ declare global {
 			lastIncrease?: number;
 			rooms: string[];
 			available?: number;
+			// Net energy per CPU of dropped rooms, and the tick they were dropped.
+			returns?: Record<string, {value: number; time: number}>;
 		};
 	}
 }
+
+// Ticks after which a stored return is forgotten, so the room gets another chance.
+const RETURN_MEMORY_TICKS = 20_000;
 
 export default class RemoteMiningProcess extends Process {
 	/**
@@ -51,6 +56,12 @@ export default class RemoteMiningProcess extends Process {
 	 */
 	run() {
 		const memory = Memory.strategy;
+		const returns = memory.remoteHarvesting.returns;
+		for (const roomName in returns) {
+			// eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+			if (Game.time - returns[roomName].time > RETURN_MEMORY_TICKS) delete returns[roomName];
+		}
+
 		const assignment = container.get('RemoteMinePrioritizer').getRoomsToMine(memory.remoteHarvesting.currentCount);
 		memory.remoteHarvesting.rooms = assignment.rooms;
 
@@ -115,10 +126,16 @@ export default class RemoteMiningProcess extends Process {
 	 */
 	manageOperations() {
 		const memory = Memory.strategy;
+		const prioritizer = container.get('RemoteMinePrioritizer');
+		const log = (action: string, roomName: string) => {
+			const {value, source} = prioritizer.getRoomValue(roomName);
+			hivemind.log('strategy').info(action, 'remote mining', roomName, '- value', value.toFixed(2), source);
+		};
 
 		// Create operations for selected rooms.
 		for (const roomName of memory.remoteHarvesting.rooms) {
 			if (!Game.operationsByType.mining['mine:' + roomName]) {
+				log('Starting', roomName);
 				const operation = new RemoteMiningOperation('mine:' + roomName);
 				operation.setRoom(roomName);
 			}
@@ -126,9 +143,17 @@ export default class RemoteMiningProcess extends Process {
 
 		// Stop operations for rooms that are no longer selected.
 		_.each(Game.operationsByType.mining, op => {
-			if (!memory.remoteHarvesting.rooms.includes(op.getRoom())) {
-				op.terminate();
+			const roomName = op.getRoom();
+			if (memory.remoteHarvesting.rooms.includes(roomName)) return;
+
+			log('Stopping', roomName);
+			const value = prioritizer.getMeasuredReturn(roomName);
+			if (value !== null) {
+				if (!memory.remoteHarvesting.returns) memory.remoteHarvesting.returns = {};
+				memory.remoteHarvesting.returns[roomName] = {value, time: Game.time};
 			}
+
+			op.terminate();
 		});
 	}
 }

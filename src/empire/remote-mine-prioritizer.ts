@@ -15,7 +15,22 @@ type SourceRoomAvailability = {
 	max: number;
 };
 
+type RoomValue = {
+	value: number;
+	source: 'measured' | 'stored' | 'estimated';
+};
+
+// Ticks (two creep lifetimes) before an operation is judged by its own numbers.
+// Until then, creeps are paid for that have not delivered yet.
+const MIN_MEASURE_AGE = 3000;
+
+// Raises a value by half, also a negative one.
+const boost = (value: number) => value + (0.5 * Math.abs(value));
+
 export default class RemoteMinePrioritizer {
+	// Known return per harvest priority, for rooms without a known return.
+	private estimateFactor = 1;
+
 	constructor(private roomStatus: RoomStatus, private squadManager: SquadManager) {
 	}
 
@@ -26,13 +41,25 @@ export default class RemoteMinePrioritizer {
 		// Create ordered list of best harvest rooms.
 		// @todo At this point we should carry duplicate for rooms that could have
 		// multiple origins.
-		const sortedHarvestRooms = _.sortBy(this.getRemoteHarvestRooms(sourceRooms), (info: HarvestRoomInfo) => {
+		const harvestRooms = this.getRemoteHarvestRooms(sourceRooms);
+		this.estimateFactor = this.getEstimateFactor(harvestRooms);
+		const roomsInUse = Memory.strategy?.remoteHarvesting?.rooms ?? [];
+		const byScore = _.sortBy(harvestRooms, (info: HarvestRoomInfo) => {
+			const {value, source} = this.getRoomValue(info.roomName);
+			let score = source === 'estimated' && this.estimateFactor <= 0 ? info.harvestPriority : value;
+
 			// Rooms that don't have a terminal yet need remotes to get enough
 			// energy to upgrade and build one.
-			const originHasTerminal = Game.rooms[info.origin]?.terminal;
+			if (!Game.rooms[info.origin]?.terminal) score = boost(score);
+			// Don't swap rooms for small differences.
+			if (roomsInUse.includes(info.roomName)) score = boost(score);
 
-			return -info.harvestPriority * (originHasTerminal ? 1 : 1.5);
+			return -score;
 		});
+		// If known rooms lose energy on average, try the unknown ones first.
+		const sortedHarvestRooms = this.estimateFactor > 0 ? byScore : _.sortBy(byScore, (info: HarvestRoomInfo) => (
+			this.getRoomValue(info.roomName).source === 'estimated' ? 0 : 1
+		));
 
 		// Decide which harvest rooms are active.
 		let availableHarvestRoomCount = 0;
@@ -69,6 +96,44 @@ export default class RemoteMinePrioritizer {
 			rooms: result,
 			maxRooms: availableHarvestRoomCount,
 		};
+	}
+
+	/**
+	 * Net energy per CPU of a room's mining operation, if it can be told yet.
+	 */
+	getMeasuredReturn(roomName: string): number | null {
+		const operation = Game.operationsByType.mining['mine:' + roomName];
+		if (!operation || operation.getAge() < MIN_MEASURE_AGE) return null;
+
+		const cpu = operation.getStat('cpu');
+		return cpu > 0 ? operation.getStat(RESOURCE_ENERGY) / cpu : null;
+	}
+
+	/**
+	 * The measured, stored or else estimated return of a room.
+	 */
+	getRoomValue(roomName: string): RoomValue {
+		const measured = this.getMeasuredReturn(roomName);
+		if (measured !== null) return {value: measured, source: 'measured'};
+
+		const stored = Memory.strategy?.remoteHarvesting?.returns?.[roomName];
+		if (stored) return {value: stored.value, source: 'stored'};
+
+		return {value: this.roomStatus.getHarvestPriority(roomName) * this.estimateFactor, source: 'estimated'};
+	}
+
+	private getEstimateFactor(harvestRooms: HarvestRoomInfo[]): number {
+		let returns = 0;
+		let priorities = 0;
+		for (const info of harvestRooms) {
+			const {value, source} = this.getRoomValue(info.roomName);
+			if (source === 'estimated') continue;
+
+			returns += value;
+			priorities += info.harvestPriority;
+		}
+
+		return priorities > 0 ? returns / priorities : 1;
 	}
 
 	getRemoteMiningSourceRooms(): Record<string, SourceRoomAvailability> {
