@@ -60,7 +60,7 @@ const stubs = {
 	'spawn-role/spawn-role': load('spawn-role/spawn-role'),
 	'utils/cost-matrix': {getDangerMatrix: () => ({get: () => danger})},
 	'utils/map': {handleMapArea: (x, y, callback) => callback(x, y)},
-	'utils/stats': {default: {getStat: () => cpuUsed}},
+	'utils/stats': {default: {getStat: key => (key === 'bucket' ? 10_000 : cpuUsed)}},
 	'utils/spawn-stall': {updateSpawnWait},
 	'utils/export-stats': {addSpawnEnergy() {}},
 	'utils/cache': {default: {inObject: (object, key, ttl, callback) => callback()}},
@@ -68,6 +68,7 @@ const stubs = {
 	utilities: {default: load('utilities').default},
 	hivemind: {default: {log: () => ({info() {}, error: assert.fail})}},
 };
+stubs['utils/cpu-budget'] = load('utils/cpu-budget', stubs);
 const HarvesterSpawnRole = load('spawn-role/harvester', stubs).default;
 const SpawnManager = load('spawn-manager', stubs).default;
 const HarvesterRole = load('role/harvester', stubs).default;
@@ -109,6 +110,7 @@ function makeRoom({level = 4, capacity = capacities[level], harvesters = [[harve
 		Game: {
 			time: 0,
 			cpu: {limit: 20},
+			operationsByType: {},
 			creeps: {},
 			spawns: {spawn: {room, pos: {getRangeTo: pos => pos.x}}},
 			getObjectById: id => room.sources.find(source => source.id === id),
@@ -153,8 +155,16 @@ test('no replacement when the harvester is big enough or can not be replaced', (
 test('oversized harvesters do not raise the size at which one is replaced', () => {
 	const room = makeRoom({level: 6, harvesters: [[harvesterCreep(5)]]});
 	cpuUsed = 20;
-	assert.equal(new HarvesterSpawnRole().getMaxWorkParts(room.sources[0]), 7.5);
+	assert.equal(new HarvesterSpawnRole().getMaxWorkParts(room.sources[0]), 10);
 	assert.deepEqual(getOptions(room), []);
+});
+
+test('a healthy harvester of normal size is not replaced when CPU becomes short', () => {
+	for (const level of [4, 5, 6, 7, 8]) {
+		const room = makeRoom({level, capacity: 1300, harvesters: [[harvesterCreep(5)]]});
+		cpuUsed = 20;
+		assert.deepEqual(getOptions(room), []);
+	}
 });
 
 test('a source without a harvester ranks above a replacement', () => {

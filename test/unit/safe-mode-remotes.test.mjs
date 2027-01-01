@@ -40,6 +40,7 @@ const stubs = {
 	})},
 	'utils/account': {getUsername: () => 'me'},
 	'room-defense': {ENEMY_STRENGTH_NORMAL: 2},
+	'utils/cpu-budget': {default: {getHarvesterSizeFactor: () => 1}},
 };
 stubs['utils/safe-room'] = load('../../src/utils/safe-room.ts', stubs);
 stubs['operation/operation'] = load('../../src/operation/operation.ts', stubs);
@@ -87,7 +88,6 @@ function setup({safeMode, strength = 4, container = true} = {}) {
 	const role = new RemoteMiningSpawnRole();
 	role.getMaximumHaulerSize = () => 4;
 	role.getMaximumHaulerBody = () => [];
-	role.getHarvesterSizeFactor = () => 1;
 	role.getHarvesterCreepBody = () => [];
 	return {room, operation, role, options: () => role.getSpawnOptions(room)};
 }

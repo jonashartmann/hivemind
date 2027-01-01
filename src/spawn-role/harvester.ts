@@ -2,9 +2,9 @@
 
 import BodyBuilder, {MOVEMENT_MODE_MINIMAL, MOVEMENT_MODE_ROAD} from 'creep/body-builder';
 import SpawnRole from 'spawn-role/spawn-role';
+import cpuBudget from 'utils/cpu-budget';
 import {getDangerMatrix} from 'utils/cost-matrix';
 import {handleMapArea} from 'utils/map';
-import stats from 'utils/stats';
 
 interface HarvesterSpawnOption extends SpawnOption {
 	source: Id<Source>;
@@ -64,7 +64,8 @@ export default class HarvesterSpawnRole extends SpawnRole {
 			weight: (50 - minSpawnDistance) / 50,
 			source: source.id,
 			preferClosestSpawn: source.pos,
-			size: this.getMaxWorkParts(source),
+			// A forced harvester stays small, so it is spawned as soon as possible.
+			size: this.getMaxWorkParts(source) / (force ? cpuBudget.getHarvesterSizeFactor(source.room) : 1),
 			force,
 		});
 	}
@@ -159,7 +160,7 @@ export default class HarvesterSpawnRole extends SpawnRole {
 		const size = this.getMaxWorkParts(source);
 		const body = this.getCreepBody(source.room, {priority: 4, weight: 0, source: source.id, size, force: false});
 
-		return Math.min(size / this.getHarvesterSizeFactor(source.room), this.countWorkParts(body));
+		return Math.min(size / cpuBudget.getHarvesterSizeFactor(source.room), this.countWorkParts(body));
 	}
 
 	countWorkParts(body: BodyPartConstant[]): number {
@@ -225,21 +226,7 @@ export default class HarvesterSpawnRole extends SpawnRole {
 			}
 		});
 
-		return this.getHarvesterSizeFactor(source.room) * numberOfParts;
-	}
-
-	getHarvesterSizeFactor(room: Room) {
-		if (!this.shouldSpawnOversizedHarvesters()) return 1;
-
-		if (room.controller.level >= 8) return 2;
-		if (room.controller.level >= 7) return 1.8;
-		if (room.controller.level >= 6) return 1.5;
-
-		return 1;
-	}
-
-	shouldSpawnOversizedHarvesters() {
-		return (stats.getStat('cpu_total', 1000) || 0) / Game.cpu.limit > 0.75;
+		return cpuBudget.getHarvesterSizeFactor(source.room) * numberOfParts;
 	}
 
 	/**

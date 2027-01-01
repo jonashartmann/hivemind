@@ -19,8 +19,8 @@ import {decodePosition, encodePosition} from 'utils/serialization';
 import {ENEMY_STRENGTH_NORMAL} from 'room-defense';
 import {getRoomIntel} from 'room-intel';
 import {getHaulerEnergyLimit} from 'utils/hauler-energy';
-import stats from 'utils/stats';
 import cache from 'utils/cache';
+import cpuBudget from 'utils/cpu-budget';
 import { getUsername } from 'utils/account';
 import {isProtectedRoom} from 'utils/safe-room';
 import {isReservedByStrongerPlayer} from 'utils/provocation';
@@ -459,6 +459,7 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 		const container = operation.getContainer(targetPos);
 		const isEstablished = operation.hasContainer(targetPos) && (container?.hits || CONTAINER_HITS) > CONTAINER_HITS / 2;
 
+		const harvesterSize: number = operation.getHarvesterSize(targetPos) || 0;
 		const option: HarvesterSpawnOption = {
 			unitType: 'harvester',
 			priority: 1,
@@ -466,7 +467,8 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 			targetPos: position,
 			// @todo Consider established when roads are fully built.
 			isEstablished,
-			size: (operation.getHarvesterSize(targetPos) || 0) * this.getHarvesterSizeFactor(room),
+			// One spare WORK part, which an oversized harvester does not need.
+			size: harvesterSize && Math.max(harvesterSize + 1, harvesterSize * cpuBudget.getHarvesterSizeFactor(room)),
 		};
 
 		if (isActiveRoom || operation.hasContainer(targetPos)) option.priority += 2;
@@ -498,20 +500,6 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 		if (workParts >= operation.getHarvesterSize(targetPos) * requestedSaturation) return;
 
 		options.push(option);
-	}
-
-	getHarvesterSizeFactor(room: Room) {
-		if (!this.shouldSpawnOversizedHarvesters()) return 1;
-
-		if (room.controller.level >= 8) return 2;
-		if (room.controller.level >= 7) return 1.8;
-		if (room.controller.level >= 6) return 1.5;
-
-		return 1;
-	}
-
-	shouldSpawnOversizedHarvesters() {
-		return (stats.getStat('cpu_total', 1000) || 0) / Game.cpu.limit > 0.75;
 	}
 
 	/**
@@ -556,7 +544,7 @@ export default class RemoteMiningSpawnRole extends SpawnRole {
 	getHarvesterCreepBody(room: Room, option: HarvesterSpawnOption): BodyPartConstant[] {
 		return (new BodyBuilder())
 			.setWeights({[WORK]: 20, [CARRY]: (option.isEstablished && room.controller.level >= 6) ? 0 : 1})
-			.setPartLimit(WORK, option.size > 0 ? option.size + 1 : 0)
+			.setPartLimit(WORK, option.size)
 			.setMovementMode(option.isEstablished ? MOVEMENT_MODE_ROAD : MOVEMENT_MODE_PLAINS)
 			.setCarryContentLevel(0)
 			.setEnergyLimit(this.getEnergyLimit(option, Math.min(room.energyCapacityAvailable, Math.max(room.energyCapacityAvailable * 0.9, room.energyAvailable))))
