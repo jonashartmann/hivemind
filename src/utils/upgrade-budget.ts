@@ -2,7 +2,8 @@
 
 /**
  * Sizes upgrading in RCL 4-7 rooms by the energy they have to spare, and
- * decides which building work the stored energy pays for.
+ * decides which building work the stored energy pays for. Builders are sized
+ * by the same surplus, up to RCL 8.
  */
 
 import cache from 'utils/cache';
@@ -16,6 +17,11 @@ const MAX_RATE = 200;
 const RESERVE_BY_LEVEL: Record<number, number> = {6: 35_000, 7: 75_000, 8: 100_000};
 // Stored energy below which only urgent work is done.
 const USEFUL_WORK_ENERGY = 10_000;
+
+// Builders cannot fetch energy from storage at or below this.
+export const BUILDER_MIN_STORED_ENERGY = 2500;
+// Construction sites worth building before there is energy to spare.
+export const USEFUL_SITES = new Set<string>(['spawn', 'tower', 'storage', 'extension', 'link', 'container', 'road']);
 
 export const WORK_URGENT = 0;
 export const WORK_USEFUL = 1;
@@ -35,20 +41,22 @@ declare global {
 	}
 }
 
+function hasMeasurableSurplus(room: Room): boolean {
+	return room.controller.level >= 4 && Boolean(room.storage || room.terminal);
+}
+
 /**
  * Checks if upgrading in this room is sized by its energy surplus.
  */
 export function usesUpgradeBudget(room: Room): boolean {
-	const level = room.controller.level;
-
-	return level >= 4 && level < 8 && Boolean(room.storage || room.terminal);
+	return hasMeasurableSurplus(room) && room.controller.level < 8;
 }
 
 /**
  * Updates the room's average energy surplus per tick.
  */
 export function sampleUpgradeSurplus(room: Room) {
-	if (!usesUpgradeBudget(room)) return;
+	if (!hasMeasurableSurplus(room)) return;
 
 	const last = room.memory.upgradeBudget;
 	const ticks = last ? Game.time - last.time : 0;
@@ -132,6 +140,13 @@ export function isThreatenedByPlayer(room: Room): boolean {
 		|| room.getRemoteHarvestSourcePositions().some(position => Game.operationsByType.mining[`mine:${position.roomName as string}`]
 			?.getRoomsOnPath(encodePosition(position))
 			.some(roomName => hasPlayerEnemies(roomName))));
+}
+
+/**
+ * Checks if too few WORK parts are missing to spawn a creep for them.
+ */
+export function isSmallGap(missing: number, wanted: number): boolean {
+	return missing < Math.min(5, Math.max(2, wanted / 4));
 }
 
 /**

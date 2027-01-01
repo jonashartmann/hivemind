@@ -14,10 +14,12 @@ import {ENEMY_STRENGTH_NONE, ENEMY_STRENGTH_NORMAL} from 'room-defense';
 import {getResourcesIn} from 'utils/store';
 import {isAvoided} from 'utils/avoided-targets';
 import {
+	BUILDER_MIN_STORED_ENERGY,
 	getAllowedWork,
 	getWantedUpgradeParts,
 	hasEnergyBudget,
 	isThreatenedByPlayer,
+	USEFUL_SITES,
 	usesUpgradeBudget,
 	WORK_SURPLUS,
 	WORK_URGENT,
@@ -26,7 +28,6 @@ import {
 } from 'utils/upgrade-budget';
 
 const AVOIDED_WORK_INTERVAL = 5;
-const USEFUL_SITES = new Set<string>(['spawn', 'tower', 'storage', 'extension', 'link', 'container', 'road']);
 
 interface RepairOrder {
 	type: 'repair';
@@ -151,7 +152,7 @@ export default class BuilderRole extends Role {
 			return;
 		}
 
-		if (!creep.room.storage || creep.room.getEffectiveAvailableEnergy() > 2500) {
+		if (!creep.room.storage || creep.room.getEffectiveAvailableEnergy() > BUILDER_MIN_STORED_ENERGY) {
 			// @todo Instead of completely circumventing TypeScript, find a way to
 			// make energy gathering reusable between multiple roles.
 			// @todo Replace with dispatcher calls similar to hauler creeps delivery

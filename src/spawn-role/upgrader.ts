@@ -6,7 +6,7 @@ import BodyBuilder, {MOVEMENT_MODE_ROAD, MOVEMENT_MODE_SLOW} from 'creep/body-bu
 import container from 'utils/container';
 import hivemind from 'hivemind';
 import SpawnRole from 'spawn-role/spawn-role';
-import {getUpgradeReserve, getWantedUpgradeParts, usesUpgradeBudget} from 'utils/upgrade-budget';
+import {getUpgradeReserve, getWantedUpgradeParts, isSmallGap, usesUpgradeBudget} from 'utils/upgrade-budget';
 
 interface UpgraderSpawnOption extends SpawnOption {
 	mini?: boolean;
@@ -67,7 +67,7 @@ export default class UpgraderSpawnRole extends SpawnRole {
 	addBudgetedOption(room: Room, options: UpgraderSpawnOption[], upgraders: Creep[]) {
 		const wanted = getWantedUpgradeParts(room);
 		const missing = wanted - _.sum(upgraders, creep => creep.getActiveBodyparts(WORK));
-		if (missing < Math.min(5, Math.max(2, wanted / 4))) return;
+		if (isSmallGap(missing, wanted)) return;
 
 		// Haulers, remote harvesters and builders usually go first.
 		let priority = 2;
