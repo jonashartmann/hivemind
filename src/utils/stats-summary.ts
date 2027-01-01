@@ -35,19 +35,19 @@ export default function logStatsSummary() {
 	const harvested = stats.totals.energyHarvested - previous.energyHarvested;
 	const delivered = stats.totals.energyDelivered - previous.energyDelivered;
 	log.info(
-		`Last ${ticks} ticks: CPU ${round(cpu / ticks)}, bucket ${stats.cpu.bucket},`,
+		`Last ${ticks} ticks: CPU ${round(cpu / ticks)}, bucket ${String(stats.cpu.bucket)},`,
 		`harvested ${round(harvested / ticks)}/tick, delivered ${round(delivered / ticks)}/tick,`,
 		`energy per CPU ${ratio(harvested + delivered, cpu)}`,
 	);
 
-	const roles = Object.entries(stats.creeps).map(([role, count]) => `${role} ${round(stats.creepCpu[role] ?? 0)} (${count})`);
+	const roles = Object.entries(stats.creeps).map(([role, count]) => `${role} ${round(stats.creepCpu[role] ?? 0)} (${String(count)})`);
 	log.info('CPU (creeps) per role:', roles.join(', ') || 'none');
 
 	const rooms = Object.entries(stats.rooms).map(([name, room]) => `${name} ${round(room.cpu ?? 0)}`);
 	log.info('CPU per room:', rooms.join(', ') || 'none');
 
 	const remotes = Object.entries(stats.remotes).map(([name, remote]) =>
-		`${name} CPU ${round(remote.cpu)}, energy ${round(remote.energy)}, per CPU ${ratio(remote.energy, remote.cpu)}, age ${remote.age}`);
+		`${name} CPU ${round(remote.cpu)}, energy ${round(remote.energy)}, per CPU ${ratio(remote.energy, remote.cpu)}, age ${String(remote.age)}`);
 	log.info('Remotes:', remotes.join('; ') || 'none');
 
 	// Samples live in the heap, so a global reset shortens the time they cover.
