@@ -10,6 +10,7 @@ Object.assign(globalThis, {
 	RESOURCE_ENERGY: 'energy',
 	RESOURCE_POWER: 'power',
 	RESOURCE_OPS: 'ops',
+	RESOURCE_BATTERY: 'battery',
 	ORDER_BUY: 'buy',
 	ORDER_SELL: 'sell',
 	PIXEL: 'pixel',
@@ -72,13 +73,14 @@ const withCapacity = store => Object.defineProperties({...store}, {
 	getCapacity: {value: () => 1_000_000},
 });
 
-function makeRoom(name, {terminal = {H: 40_000, energy: 20_000}, storage = {energy: 100_000}, enemies = 0, memory = {}} = {}) {
+function makeRoom(name, {terminal = {H: 40_000, energy: 20_000}, storage = {energy: 100_000}, enemies = 0, memory = {}, factory = false} = {}) {
 	const room = {
 		name,
 		memory,
 		terminal: terminal && {store: withCapacity(terminal)},
 		storage: storage && {store: withCapacity(storage)},
-		getEffectiveAvailableEnergy: () => room.getCurrentResourceAmount('energy'),
+		getStoredEnergy: () => room.getCurrentResourceAmount('energy'),
+		factory: factory ? {isOperational: () => true} : undefined,
 		controller: {level: 8},
 		myStructuresByType: {},
 		defense: {getEnemyStrength: () => enemies, isAnyRoomUnderAttack: () => false},
@@ -99,8 +101,9 @@ function makeRoom(name, {terminal = {H: 40_000, energy: 20_000}, storage = {ener
 }
 
 // Buyers and sellers are given relative to the average price of 1.
-// `prices` and `offers` set the average price and the sell order of single resources.
-function setup({rooms = [makeRoom('W1N1')], credits = 0, buyers = [], sellers = [], price = 1, energyPrice = 0.01, prices = {}, offers, marketOrders = {}} = {}) {
+// `prices` and `offers` set the average price and the sell orders of single resources.
+// An offer is a price, or a list of prices and rooms. `transfer` is the energy cost per unit.
+function setup({rooms = [makeRoom('W1N1')], credits = 0, buyers = [], sellers = [], price = 1, energyPrice = 0.01, prices = {}, offers, marketOrders = {}, transactions, transfer = () => 0.5} = {}) {
 	const deals = [];
 	const dealt = [];
 	const created = [];
@@ -117,14 +120,19 @@ function setup({rooms = [makeRoom('W1N1')], credits = 0, buyers = [], sellers = 
 		market: {
 			credits,
 			orders: marketOrders,
+			outgoingTransactions: transactions,
 			getHistory: type => days(prices[type] ?? (type === 'energy' ? energyPrice : price)).map(day => ({...day, resourceType: type})),
 			getAllOrders(filter) {
 				let list = orders;
-				if (offers) list = offers[filter.resourceType] ? [{id: filter.resourceType, type: 'sell', price: offers[filter.resourceType]}] : [];
-				return list.map(order => ({...order, resourceType: filter.resourceType, amount: 100_000, remainingAmount: 100_000, roomName: 'E1S1'})).filter(order => order.type === filter.type);
+				if (offers) {
+					const offer = offers[filter.resourceType] ?? [];
+					list = [offer].flat().map(entry => (typeof entry === 'number' ? {id: filter.resourceType, type: 'sell', price: entry} : {type: 'sell', ...entry}));
+				}
+
+				return list.map(order => ({roomName: 'E1S1', ...order, resourceType: filter.resourceType, amount: 100_000, remainingAmount: 100_000})).filter(order => order.type === filter.type);
 			},
 			cancelOrder: id => cancelled.push(id),
-			calcTransactionCost: amount => Math.ceil(amount / 2),
+			calcTransactionCost: (amount, from, to) => Math.ceil(amount * transfer(to)),
 			deal(id, amount) {
 				deals.push(amount);
 				dealt.push([id, amount]);
@@ -247,12 +255,12 @@ test('sell orders are sized by their fee', () => {
 	assert.deepEqual([broke.created, broke.deals.length], [[], 1]);
 });
 
-// A trade run that only does one forced buy per room, at 2 credits per unit.
-function buyRun(credits, rooms = [makeRoom('W1N1')]) {
-	const world = setup({rooms, credits, sellers: [2]});
+// A trade run that only buys H once per room, at 2 credits per unit.
+function buyRun(credits, rooms = [makeRoom('W1N1')], options = {}) {
+	const world = setup({rooms, credits, price: 4, sellers: [0.5], ...options});
 	world.trade.manageTradeOrders = () => {
 		for (const [name, state] of Object.entries(world.trade.getRoomResourceStates().rooms)) {
-			world.trade.instaBuyResources('H', {[name]: state}, true);
+			world.trade.instaBuyResources('H', {[name]: state});
 		}
 	};
 	world.trade.run();
@@ -265,7 +273,7 @@ test('buys are limited to the credits we can spend', () => {
 	assert.deepEqual(buyRun(1_000_000).deals, [10_000]);
 
 	const lowEnergy = buyRun(11_000, [makeRoom('W1N1', {terminal: {energy: 100}})]);
-	assert.deepEqual([lowEnergy.deals, lowEnergy.rooms[0].prepared], [[200], [['energy', 250]]]);
+	assert.deepEqual([lowEnergy.deals, lowEnergy.rooms[0].prepared], [[], [['energy', 250]]]);
 });
 
 test('nothing is prepared for a buy we cannot pay', () => {
@@ -275,6 +283,39 @@ test('nothing is prepared for a buy we cannot pay', () => {
 
 test('buys in one run share the credits', () => {
 	assert.deepEqual(buyRun(40_000, [makeRoom('W1N1'), makeRoom('W2N1')]).deals, [10_000, 5000]);
+});
+
+test('open buy orders count as spent', () => {
+	const marketOrders = {a: {id: 'a', type: 'buy', resourceType: 'O', price: 1, remainingAmount: 500, created: 1000}};
+	assert.deepEqual(buyRun(11_000, undefined, {marketOrders}).deals, [250]);
+
+	// An order that is about to be cancelled takes nothing.
+	marketOrders.a.created = -100_000;
+	assert.deepEqual(buyRun(11_000, undefined, {marketOrders}).deals, [500]);
+});
+
+// The credits a whole run leaves for normal purchases.
+function budget(transactions) {
+	const world = setup({credits: 100_000, energyPrice: 3, transactions});
+	let available;
+	world.trade.manageTradeOrders = () => {
+		available = world.trade.availableCredits;
+	};
+
+	world.trade.run();
+	return available;
+}
+
+test('the reserve follows income', () => {
+	const sale = (amount, time = 0) => ({time, amount, order: {price: 2}});
+
+	assert.equal(budget([]), 90_000);
+	assert.equal(budget([sale(15_000)]), 85_000);
+	assert.equal(budget([sale(15_000), sale(10_000)]), 75_000);
+	// At most the price of 10_000 energy.
+	assert.equal(budget([sale(1_000_000)]), 70_000);
+	// Old sales and transfers without order are no income.
+	assert.equal(budget([sale(25_000, -9001), {time: 0, amount: 100_000}]), 90_000);
 });
 
 function makeLabRoom(name, terminal = {O: 20_000}, reactors = 8) {
@@ -288,8 +329,7 @@ function makeLabRoom(name, terminal = {O: 20_000}, reactors = 8) {
 // A whole trade run. OH is worth 3 before fee and time, so H and O at 1 pay off. H is offered cheaply.
 function runTrade(options) {
 	const world = setup({rooms: [makeLabRoom('W1N1')], credits: 100_000, prices: {OH: 3, UH: 0.1}, offers: {H: 0.8}, ...options});
-	world.trade.availableCredits = Math.max(0, Game.market.credits - 10_000);
-	world.trade.manageTradeOrders();
+	world.trade.run();
 	return world;
 }
 
@@ -357,7 +397,65 @@ test('buy orders without a use are cancelled', () => {
 	nothing(world);
 });
 
-test('rooms under attack still buy energy at any price', () => {
-	const room = makeRoom('W1N1', {terminal: {energy: 6000}, storage: {}, enemies: 2});
-	assert.deepEqual(runTrade({rooms: [room], offers: {energy: 1}}).dealt, [['energy', 10_000]]);
+const attackedRoom = (options = {}) => makeRoom('W9N1', {terminal: {energy: 20_000}, storage: {}, enemies: 2, ...options});
+
+test('nothing but emergency energy is bought during an attack', () => {
+	const lab = () => makeLabRoom('W1N1', {H: 12_000, O: 20_000});
+	const safe = () => makeRoom('W9N1', {terminal: {energy: 20_000}});
+	const attacked = () => attackedRoom({storage: {energy: 100_000}});
+
+	for (const offers of [{H: 0.8}, {H: 1.2}]) {
+		const peace = runTrade({rooms: [lab(), safe()], offers});
+		assert.equal(peace.deals.length + peace.created.length, 1);
+		nothing(runTrade({rooms: [lab(), attacked()], offers}));
+	}
+
+	// Without a terminal there is nothing we could send there.
+	const noTerminal = attackedRoom({terminal: null});
+	assert.deepEqual(runTrade({rooms: [lab(), noTerminal]}).dealt, [['H', 8000]]);
+});
+
+// A whole run with a room under attack, emergency energy being the only thing on offer.
+function emergency(room = {}, options = {}) {
+	return runTrade({rooms: [attackedRoom(room)], credits: 5000, prices: {energy: 0.01, battery: 0.1}, offers: {energy: 0.02}, ...options});
+}
+
+test('emergency energy uses the reserve, without the setting for cheap energy', () => {
+	const {get} = stubs.hivemind.default.settings;
+	stubs.hivemind.default.settings.get = name => name !== 'allowBuyingEnergy' && get(name);
+	try {
+		assert.deepEqual(emergency({terminal: {energy: 6000}}).dealt, [['energy', 10_000]]);
+		assert.deepEqual(emergency({terminal: {energy: 3000}, storage: {energy: 25_000}}).dealt, [['energy', 2000]]);
+	}
+	finally {
+		stubs.hivemind.default.settings.get = get;
+	}
+});
+
+test('emergency offers have a price limit', () => {
+	nothing(emergency({}, {offers: {energy: 0.04}}));
+
+	// The cheapest offer after transfer is above the limit, so the next one is used.
+	const offers = {energy: [{id: 'near', price: 0.031, roomName: 'E1S1'}, {id: 'far', price: 0.02, roomName: 'E9S9'}]};
+	const world = emergency({}, {offers, transfer: to => (to === 'E1S1' ? 0 : 0.5)});
+	assert.deepEqual(world.dealt, [['far', 10_000]]);
+});
+
+test('batteries replace energy that would be lost in transfer', () => {
+	const offers = {energy: 0.02, battery: 0.1};
+	const transfer = () => 0.6;
+	nothing(emergency({}, {offers, transfer}));
+
+	const world = emergency({factory: true}, {offers, transfer});
+	assert.deepEqual(world.dealt, [['battery', 1000]]);
+
+	nothing(emergency({factory: true, terminal: {energy: 1000}, storage: {battery: 2900}}, {offers}));
+});
+
+test('the terminal pays what it can of an emergency transfer', () => {
+	const empty = emergency({terminal: {energy: 0}});
+	assert.deepEqual([empty.deals, empty.rooms[0].prepared], [[], [['energy', 5000]]]);
+
+	const low = emergency({terminal: {energy: 100}});
+	assert.deepEqual([low.deals, low.rooms[0].prepared], [[200], [['energy', 5000]]]);
 });
