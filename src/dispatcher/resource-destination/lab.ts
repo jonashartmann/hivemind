@@ -19,17 +19,48 @@ export default class LabDestination extends StructureDestination<LabDestinationT
 	}
 
 	getTasks(context: ResourceDestinationContext) {
-		if (!this.room.memory.currentReaction) return [];
-		if (this.room.isEvacuating()) return [];
+		// Only owned rooms have a boost manager, and only they work with labs.
+		if (!this.room.boostManager || this.room.isEvacuating()) return [];
 
-		return this.cacheEmptyTaskListFor(context.resourceType || '', 25, () => {
+		// Not cached, so a new boost does not have to wait.
+		const boostOptions: LabDestinationTask[] = [];
+		this.addBoostTasks(boostOptions, context);
+		if (!this.room.memory.currentReaction) return boostOptions;
+
+		return [...boostOptions, ...this.cacheEmptyTaskListFor(context.resourceType || '', 25, () => {
 			const options: LabDestinationTask[] = [];
 
 			this.addLabTask(this.room.memory.currentReaction[0], this.room.memory.labs.source1, options, context);
 			this.addLabTask(this.room.memory.currentReaction[1], this.room.memory.labs.source2, options, context);
 
 			return options;
-		});
+		})];
+	}
+
+	addBoostTasks(options: LabDestinationTask[], context: ResourceDestinationContext) {
+		const boostManager = this.room.boostManager;
+		for (const lab of boostManager.getTransporterBoostLabs()) {
+			const required: Array<[ResourceConstant, number]> = [
+				[boostManager.getRequiredBoostType(lab.id), boostManager.getRequiredBoostAmount(lab.id)],
+				[RESOURCE_ENERGY, boostManager.getRequiredEnergyAmount(lab.id)],
+			];
+			for (const [resourceType, requiredAmount] of required) {
+				if (context.resourceType && resourceType !== context.resourceType) continue;
+
+				const amount = requiredAmount - (lab.store.getUsedCapacity(resourceType) || 0);
+				if (amount <= 0) continue;
+
+				options.push({
+					// Same as an empty source lab, so filling spawns still goes first.
+					priority: 4,
+					weight: 1,
+					type: this.getType(),
+					target: lab.id,
+					resourceType,
+					amount,
+				});
+			}
+		}
 	}
 
 	addLabTask(resourceType: ResourceConstant, labId: Id<StructureLab>, options: LabDestinationTask[], context: ResourceDestinationContext) {
@@ -62,7 +93,7 @@ export default class LabDestination extends StructureDestination<LabDestinationT
 		if (!super.isValid(task, context)) return false;
 
 		const lab = Game.getObjectById(task.target);
-		if (lab.mineralType && lab.mineralType !== task.resourceType) return false;
+		if (task.resourceType !== RESOURCE_ENERGY && lab.mineralType && lab.mineralType !== task.resourceType) return false;
 
 		return true;
 	}

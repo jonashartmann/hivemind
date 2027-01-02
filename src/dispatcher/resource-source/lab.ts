@@ -19,16 +19,31 @@ export default class LabSource extends StructureSource<LabSourceTask> {
 	}
 
 	getTasks(context: ResourceSourceContext) {
-		if (this.room.isEvacuating()) return [];
+		// Only owned rooms have a boost manager, and only they work with labs.
+		if (!this.room.boostManager || this.room.isEvacuating()) return [];
 
-		return this.cacheEmptyTaskListFor(context.resourceType || '', 25, () => {
+		// Not cached, so a new boost does not have to wait.
+		const boostOptions: LabSourceTask[] = [];
+		this.addBoostLabOptions(boostOptions, context);
+
+		return [...boostOptions, ...this.cacheEmptyTaskListFor(context.resourceType || '', 25, () => {
 			const options: LabSourceTask[] = [];
 
 			this.addLabResourceOptions(options, context);
 			this.addLabEvacuationOptions(options, context);
 
 			return options;
-		});
+		})];
+	}
+
+	/**
+	 * Adds options for emptying labs that are needed for an optional boost.
+	 */
+	addBoostLabOptions(options: LabSourceTask[], context: ResourceSourceContext) {
+		const boostManager = this.room.boostManager;
+		for (const lab of boostManager.getTransporterBoostLabs()) {
+			this.addClearSourceLabOption(options, lab, context, boostManager.getRequiredBoostType(lab.id));
+		}
 	}
 
 	/**
@@ -110,6 +125,8 @@ export default class LabSource extends StructureSource<LabSourceTask> {
 		if (context.resourceType && context.resourceType !== lab.mineralType) return;
 		if (lab.store.getUsedCapacity(lab.mineralType) === 0) return;
 		if (lab.mineralType === resourceType) return;
+		// Leave boosts in the lab, even while no reaction is running.
+		if (lab.mineralType === this.room.boostManager.getRequiredBoostType(lab.id)) return;
 
 		const option: LabSourceTask = {
 			priority: 3,
