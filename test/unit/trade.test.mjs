@@ -325,6 +325,10 @@ test('inputs are only bought up to what the labs can use', () => {
 	nothing(runTrade({rooms: [makeLabRoom('W1N1', {H: 12_000, O: 20_000})], marketOrders}));
 });
 
+test('no buy order is created for a tiny amount', () => {
+	nothing(runTrade({rooms: [makeLabRoom('W1N1', {H: 19_960, O: 20_000})], offers: {H: 1.2}}));
+});
+
 test('the better return gets the credits', () => {
 	const rooms = [makeLabRoom('W1N1', {H: 20_000}), makeLabRoom('W2N1', {H: 20_000})];
 	const world = runTrade({rooms, credits: 11_000, prices: {OH: 3, UH: 5}, offers: {O: 0.8, U: 0.8}});

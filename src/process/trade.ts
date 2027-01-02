@@ -27,8 +27,8 @@ const minRoomEnergy = 10_000;
 const minReadyAmount = 1000;
 // Highest share of our credits to spend on the fee of one sell order.
 const maxFeeShare = 0.1;
-// Don't create sell orders smaller than this.
-const minSellOrderAmount = 100;
+// Don't create sell orders or reaction buy orders smaller than this.
+const minOrderAmount = 100;
 // Buy reaction inputs for at most this many ticks of lab work.
 const inputSupplyTicks = 40_000;
 // Highest amount of a reaction input to stock per lab room.
@@ -327,9 +327,9 @@ export default class TradeProcess extends Process {
 		const roomName = this.getPurchaseRoom(purchase);
 		if (!roomName) return 0;
 
-		const profit = (price: number, cost: number) => {
+		const profit = (price: number, cost: number, minAmount = 1) => {
 			const result = this.evaluatePurchase(purchase, {roomName, price, cost, have}, stock);
-			return result?.amount > 0 ? (value - cost - result.otherCost) / (price + result.otherPrice) : 0;
+			return result?.amount >= minAmount ? (value - cost - result.otherCost) / (price + result.otherPrice) : 0;
 		};
 
 		const offer = this.getSellOffer(input, roomName);
@@ -340,7 +340,7 @@ export default class TradeProcess extends Process {
 
 		// Otherwise we'd have to create a buy order.
 		const orderPrice = this.addMarketFee(this.getMaxOrderPrice(input));
-		return profit(orderPrice, orderPrice);
+		return profit(orderPrice, orderPrice, minOrderAmount);
 	}
 
 	/**
@@ -377,7 +377,8 @@ export default class TradeProcess extends Process {
 			// We pay the market fee, the seller pays for the transfer.
 			const price = this.addMarketFee(offerPrice);
 			const result = this.evaluatePurchase(purchase, {roomName, price, cost: price, have}, stock);
-			if (!result) return 0;
+			// A tiny order would keep us from creating a useful one later.
+			if (!result || result.amount < minOrderAmount) return 0;
 
 			inputCost = price + result.otherCost;
 			return result.amount;
@@ -906,7 +907,7 @@ export default class TradeProcess extends Process {
 		));
 		// If we can't afford the fee for a sensible amount, try filling other
 		// players' orders.
-		if (amount < Math.min(minSellOrderAmount, maxAmount)) {
+		if (amount < Math.min(minOrderAmount, maxAmount)) {
 			this.instaSellResources(resourceType, rooms, keep);
 			return;
 		}
