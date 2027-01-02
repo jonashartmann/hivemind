@@ -16,7 +16,7 @@ export default class HelperSpawnRole extends SpawnRole {
 			const helperCount = _.size(room.creepsByRole.helper);
 
 			// Make sure we actually need helpers.
-			if (helperCount < maxHelpers && room.boostManager.getBoostLabs().length > 0) {
+			if (helperCount < maxHelpers && room.boostManager.needsHelper()) {
 				return [{
 					priority: 5,
 					weight: 1.1,

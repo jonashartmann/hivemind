@@ -19,16 +19,45 @@ export default class LabDestination extends StructureDestination<LabDestinationT
 	}
 
 	getTasks(context: ResourceDestinationContext) {
-		if (!this.room.memory.currentReaction) return [];
 		if (this.room.isEvacuating()) return [];
 
-		return this.cacheEmptyTaskListFor(context.resourceType || '', 25, () => {
+		// Not cached, so a new boost does not have to wait.
+		const boostOptions: LabDestinationTask[] = [];
+		this.addBoostTasks(boostOptions, context);
+		if (!this.room.memory.currentReaction) return boostOptions;
+
+		return boostOptions.concat(this.cacheEmptyTaskListFor(context.resourceType || '', 25, () => {
 			const options: LabDestinationTask[] = [];
 
 			this.addLabTask(this.room.memory.currentReaction[0], this.room.memory.labs.source1, options, context);
 			this.addLabTask(this.room.memory.currentReaction[1], this.room.memory.labs.source2, options, context);
 
 			return options;
+		}));
+	}
+
+	addBoostTasks(options: LabDestinationTask[], context: ResourceDestinationContext) {
+		const boostManager = this.room.boostManager;
+		for (const lab of boostManager.getTransporterBoostLabs()) {
+			this.addBoostTask(options, lab, boostManager.getRequiredBoostType(lab.id), boostManager.getRequiredBoostAmount(lab.id), context);
+			this.addBoostTask(options, lab, RESOURCE_ENERGY, boostManager.getRequiredEnergyAmount(lab.id), context);
+		}
+	}
+
+	addBoostTask(options: LabDestinationTask[], lab: StructureLab, resourceType: ResourceConstant, requiredAmount: number, context: ResourceDestinationContext) {
+		if (context.resourceType && resourceType !== context.resourceType) return;
+
+		const amount = requiredAmount - (lab.store.getUsedCapacity(resourceType) || 0);
+		if (amount <= 0) return;
+
+		options.push({
+			// Same as an empty source lab, so filling spawns still goes first.
+			priority: 4,
+			weight: 1,
+			type: this.getType(),
+			target: lab.id,
+			resourceType,
+			amount,
 		});
 	}
 
@@ -62,7 +91,7 @@ export default class LabDestination extends StructureDestination<LabDestinationT
 		if (!super.isValid(task, context)) return false;
 
 		const lab = Game.getObjectById(task.target);
-		if (lab.mineralType && lab.mineralType !== task.resourceType) return false;
+		if (task.resourceType !== RESOURCE_ENERGY && lab.mineralType && lab.mineralType !== task.resourceType) return false;
 
 		return true;
 	}

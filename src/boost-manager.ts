@@ -1,4 +1,12 @@
 import cache from 'utils/cache';
+import {ENEMY_STRENGTH_NORMAL} from 'room-defense';
+
+// Roles that work in their own room and neither fight nor repair, so they also
+// do their job without a boost. The only boosted harvesters are mineral harvesters.
+const OPTIONAL_BOOST_ROLES = ['upgrader', 'harvester'];
+
+// Age up to which a creep with an optional boost waits for its lab to be ready.
+const OPTIONAL_BOOST_MAX_AGE = 100;
 
 declare global {
 	interface Room {
@@ -84,6 +92,9 @@ export default class BoostManager {
 	}
 
 	public manageBoostLabs() {
+		// Before assigning labs, so defenders can use them in the same tick.
+		this.cancelOptionalBoostsWhenThreatened();
+
 		const boosts = this.getAllRequestedBoosts();
 		this.ensureBoostsHaveLabAssigned(boosts);
 	}
@@ -102,12 +113,15 @@ export default class BoostManager {
 
 		// @todo If the creep has claim parts, it cannot be boosted.
 		if (creep.ticksToLive < CREEP_LIFE_TIME * 0.7) {
-			delete this.memory.creeps[creep.name];
-			// @todo Free up lab memory if no longer needed.
+			this.cancelBoosts(creep.name);
 			return false;
 		}
 
-		// @todo Make sure the requested boosts are actually available. For that, check storage, terminal, labs and helper creeps. Otherwise cancel boosting.
+		// @todo Also cancel mandatory boosts whose minerals are gone.
+		if (this.isOptionalCreep(creep.name)) {
+			this.cancelHopelessBoosts(creep);
+			if (!this.creepNeedsBoosting(creep)) return false;
+		}
 
 		const targetLab = this.getBestLabForBoosting(creep);
 		if (!targetLab) {
@@ -123,6 +137,24 @@ export default class BoostManager {
 
 	public getBoostLabs(): StructureLab[] {
 		return _.filter(this.getAllLabs(), lab => this.isLabUsedForBoosting(lab.id));
+	}
+
+	/**
+	 * Checks if a reserved lab's boost is needed by a creep that can't do its
+	 * job without it.
+	 */
+	public needsHelper(): boolean {
+		return this.getBoostLabs().length > this.getOptionalBoostLabs().length;
+	}
+
+	/**
+	 * Gets labs that transporters have to fill or empty for optional boosts.
+	 */
+	public getTransporterBoostLabs(): StructureLab[] {
+		// A helper does this work if there is one.
+		if (_.size(this.room.creepsByRole.helper) > 0) return [];
+
+		return this.getOptionalBoostLabs();
 	}
 
 	public getAllLabs(): StructureLab[] {
@@ -188,9 +220,7 @@ export default class BoostManager {
 		const amount = this.memory.creeps[creep.name][resourceType];
 
 		creep.whenInRange(1, lab, () => {
-			if (lab.mineralType !== resourceType) return;
-			if (lab.store.getUsedCapacity(resourceType) < amount * LAB_BOOST_MINERAL) return;
-			if (lab.store.getUsedCapacity(RESOURCE_ENERGY) < amount * LAB_BOOST_ENERGY) return;
+			if (!this.isLabReady(lab, resourceType, amount)) return;
 			if (lab.hasBoostedThisTick) return;
 
 			// @todo When waiting, give way to any other creeps so as to not block them.
@@ -202,15 +232,89 @@ export default class BoostManager {
 
 				// Awesome, boost has been applied (in theory).
 				// Clear memory, to prevent trying to boost again.
-				delete this.memory.creeps[creep.name][resourceType];
-				if (_.keys(this.memory.creeps[creep.name]).length === 0) {
-					delete this.memory.creeps[creep.name];
-				}
-
-				// Unassign lab if no longer needed for boosting.
-				this.ensureLabIsStillNeededForBoosting(lab);
+				this.removeBoost(creep.name, resourceType);
 			}
 		});
+	}
+
+	private getOptionalBoostLabs(): StructureLab[] {
+		return _.filter(this.getBoostLabs(), lab => !_.some(this.memory.creeps, (boosts, creepName) =>
+			boosts[this.memory.labs[lab.id]]
+			&& Game.creeps[creepName]?.room?.name === this.room.name
+			&& !this.isOptionalCreep(creepName),
+		));
+	}
+
+	private isOptionalCreep(creepName: string): boolean {
+		return OPTIONAL_BOOST_ROLES.includes(Game.creeps[creepName]?.memory.role);
+	}
+
+	private isLabReady(lab: StructureLab, resourceType: ResourceConstant, parts: number): boolean {
+		return lab.mineralType === resourceType
+			&& lab.store.getUsedCapacity(resourceType) >= parts * LAB_BOOST_MINERAL
+			&& lab.store.getUsedCapacity(RESOURCE_ENERGY) >= parts * LAB_BOOST_ENERGY;
+	}
+
+	private getLabReservedFor(resourceType: ResourceConstant): StructureLab {
+		return _.find(this.getAllLabs(), lab => this.memory.labs[lab.id] === resourceType);
+	}
+
+	/**
+	 * Cancels a creep's boosts that it has no lab or mineral for, or has been
+	 * waiting on for too long.
+	 */
+	private cancelHopelessBoosts(creep: Creep) {
+		const isLate = CREEP_LIFE_TIME - creep.ticksToLive > OPTIONAL_BOOST_MAX_AGE;
+		let resourceType: ResourceConstant;
+		for (resourceType in this.memory.creeps[creep.name]) {
+			const parts = this.memory.creeps[creep.name][resourceType];
+			const lab = this.getLabReservedFor(resourceType);
+
+			if (
+				!lab
+				|| !this.isMineralAvailable(lab, resourceType, parts)
+				|| (isLate && !this.isLabReady(lab, resourceType, parts))
+			) this.removeBoost(creep.name, resourceType);
+		}
+	}
+
+	private isMineralAvailable(lab: StructureLab, resourceType: ResourceConstant, parts: number): boolean {
+		const amount = this.room.getCurrentResourceAmount(resourceType)
+			+ (lab.store.getUsedCapacity(resourceType) || 0)
+			+ _.sum(this.room.creepsByRole.helper, (helper: Creep) => helper.store.getUsedCapacity(resourceType));
+
+		return amount >= parts * LAB_BOOST_MINERAL;
+	}
+
+	private cancelOptionalBoostsWhenThreatened() {
+		const creepNames = _.filter(_.keys(this.memory.creeps), creepName =>
+			Game.creeps[creepName]?.room?.name === this.room.name && this.isOptionalCreep(creepName),
+		);
+		if (creepNames.length === 0 || this.room.defense.getEnemyStrength() < ENEMY_STRENGTH_NORMAL) return;
+
+		for (const creepName of creepNames) {
+			this.cancelBoosts(creepName);
+		}
+	}
+
+	private cancelBoosts(creepName: string) {
+		let resourceType: ResourceConstant;
+		for (resourceType in this.memory.creeps[creepName]) {
+			this.removeBoost(creepName, resourceType);
+		}
+	}
+
+	/**
+	 * Forgets a creep's boost and releases the lab if nobody else needs it.
+	 */
+	private removeBoost(creepName: string, resourceType: ResourceConstant) {
+		delete this.memory.creeps[creepName][resourceType];
+		if (_.keys(this.memory.creeps[creepName]).length === 0) {
+			delete this.memory.creeps[creepName];
+		}
+
+		const lab = this.getLabReservedFor(resourceType);
+		if (lab) this.ensureLabIsStillNeededForBoosting(lab);
 	}
 
 	private ensureLabIsStillNeededForBoosting(lab: StructureLab) {

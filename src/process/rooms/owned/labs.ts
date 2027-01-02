@@ -61,7 +61,8 @@ export default class ManageLabsProcess extends Process {
 		const source2 = Game.getObjectById<StructureLab>(memory.labs.source2);
 		if (!source1 || !source2) return;
 
-		if (!memory.labUsage) {
+		// Older versions could divide by 0 here, which ends up as null in memory.
+		if (!memory.labUsage || !Number.isFinite(memory.labUsage.busy) || !Number.isFinite(memory.labUsage.waiting)) {
 			memory.labUsage = {
 				busy: 0,
 				idle: 0,
@@ -105,6 +106,12 @@ export default class ManageLabsProcess extends Process {
 				busyLabs++;
 				if (!reactor.cooldown && reactor.runReaction(source1, source2) !== OK) busyLabs--;
 			}
+		}
+
+		// All reactor labs may be in use for boosting.
+		if (totalLabs === 0) {
+			memory.labUsage.waiting++;
+			return;
 		}
 
 		memory.labUsage.busy += busyLabs / totalLabs;
