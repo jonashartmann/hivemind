@@ -71,6 +71,7 @@ function makeRoom(name, {terminal = {H: 40_000, energy: 20_000}, storage = {ener
 		prepared: [],
 		stopped: 0,
 		isEvacuating: () => false,
+		isFullOn: () => false,
 		getCurrentResourceAmount: type => (room.storage?.store[type] ?? 0) + (room.terminal?.store[type] ?? 0),
 		prepareForTrading: (type, amount) => room.prepared.push([type, amount]),
 		stopTradePreparation: () => room.stopped++,
@@ -219,4 +220,34 @@ test('sell orders are sized by their fee', () => {
 	const broke = setup({rooms: rooms(), credits: 100, price: 100, buyers: [0.65]});
 	broke.order();
 	assert.deepEqual([broke.created, broke.deals.length], [[], 1]);
+});
+
+// A trade run that only does one forced buy per room, at 2 credits per unit.
+function buyRun(credits, rooms = [makeRoom('W1N1')]) {
+	const world = setup({rooms, credits, sellers: [2]});
+	world.trade.manageTradeOrders = () => {
+		for (const [name, state] of Object.entries(world.trade.getRoomResourceStates().rooms)) {
+			world.trade.instaBuyResources('H', {[name]: state}, true);
+		}
+	};
+	world.trade.run();
+	return world;
+}
+
+test('buys are limited to the credits we can spend', () => {
+	// 10_000 credits stay in reserve, so 1000 are left for 500 units.
+	assert.deepEqual(buyRun(11_000).deals, [500]);
+	assert.deepEqual(buyRun(1_000_000).deals, [10_000]);
+
+	const lowEnergy = buyRun(11_000, [makeRoom('W1N1', {terminal: {energy: 100}})]);
+	assert.deepEqual([lowEnergy.deals, lowEnergy.rooms[0].prepared], [[200], [['energy', 250]]]);
+});
+
+test('nothing is prepared for a buy we cannot pay', () => {
+	const world = buyRun(10_001, [makeRoom('W1N1', {terminal: {energy: 0}})]);
+	assert.deepEqual([world.deals, world.rooms[0].prepared], [[], []]);
+});
+
+test('buys in one run share the credits', () => {
+	assert.deepEqual(buyRun(40_000, [makeRoom('W1N1'), makeRoom('W2N1')]).deals, [10_000, 5000]);
 });
