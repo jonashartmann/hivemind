@@ -417,14 +417,15 @@ export default class TradeProcess extends Process {
 		this.deal(bestOrder, ready, roomName);
 	}
 
-	deal(order: Order, amount: number, roomName: string) {
+	deal(order: Order, amount: number, roomName: string): boolean {
 		const result = Game.market.deal(order.id, amount, roomName);
 		if (result !== OK) {
 			hivemind.log('trade', roomName).info('Transaction failed:', result);
+			return false;
 		}
-		else if (roomName) {
-			this.dealtRooms.add(roomName);
-		}
+
+		if (roomName) this.dealtRooms.add(roomName);
+		return true;
 	}
 
 	/**
@@ -453,7 +454,10 @@ export default class TradeProcess extends Process {
 		hivemind.log('trade', roomName).debug('Could buy', resourceType, 'for', bestOrder.price, '- we want to spend at most', maxPrice);
 		if (bestOrder.price > maxPrice && !force) return;
 
-		let amount = Math.min(force ? 10_000 : this.getMaxOrderAmount(resourceType), bestOrder.amount);
+		const affordable = Math.floor(this.availableCredits / bestOrder.price);
+		let amount = Math.min(force ? 10_000 : this.getMaxOrderAmount(resourceType), bestOrder.amount, affordable);
+		if (amount <= 0) return;
+
 		if (isIntershardResource(resourceType)) {
 			hivemind.log('trade', roomName).info('Buying', amount, resourceType, 'from', bestOrder.roomName, 'for', bestOrder.price, 'credits each.');
 		}
@@ -479,7 +483,8 @@ export default class TradeProcess extends Process {
 			hivemind.log('trade', roomName).info('Buying', amount, resourceType, 'from', bestOrder.roomName, 'for', bestOrder.price, 'credits each, costing', transactionCost, 'energy.');
 		}
 
-		this.deal(bestOrder, amount, roomName);
+		// Credits only change next tick, so we keep track of what we spent.
+		if (this.deal(bestOrder, amount, roomName)) this.availableCredits -= amount * bestOrder.price;
 	}
 
 	/**
