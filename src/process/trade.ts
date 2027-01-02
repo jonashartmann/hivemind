@@ -193,7 +193,7 @@ export default class TradeProcess extends Process {
 		const order = this.findEmergencyOffer(roomName, hasFactory ? [RESOURCE_ENERGY, RESOURCE_BATTERY] : [RESOURCE_ENERGY]);
 		if (!order) return;
 
-		const resourceType = order.resourceType as ResourceConstant;
+		const {resourceType} = order;
 		const amount = Math.ceil(missing / (resourceType === RESOURCE_BATTERY ? energyPerBattery : 1));
 		this.instaBuyResources(resourceType, {[roomName]: state}, amount, order);
 	}
@@ -208,7 +208,7 @@ export default class TradeProcess extends Process {
 		for (const resourceType of resourceTypes) {
 			if (!this.getPriceData(resourceType)) continue;
 
-			const maxPrice = this.getMaxEmergencyPrice(resourceType);
+			const maxPrice = this.getMaxDealPrice(resourceType, true);
 			const energy = resourceType === RESOURCE_BATTERY ? energyPerBattery : 1;
 			for (const order of Game.market.getAllOrders({type: ORDER_SELL, resourceType})) {
 				if (order.amount < 100 || order.price > maxPrice) continue;
@@ -227,10 +227,6 @@ export default class TradeProcess extends Process {
 		}
 
 		return bestOrder;
-	}
-
-	getMaxEmergencyPrice(resourceType: TradeResource): number {
-		return this.getPriceData(resourceType).average * maxEmergencyPriceFactor;
 	}
 
 	manageLabResourceTradeOrders(resources: ResourceStates) {
@@ -805,7 +801,7 @@ export default class TradeProcess extends Process {
 		const history = this.getPriceData(resourceType);
 		if (!history) return;
 
-		const maxPrice = emergencyOrder ? this.getMaxEmergencyPrice(resourceType) : this.getMaxDealPrice(resourceType);
+		const maxPrice = this.getMaxDealPrice(resourceType, Boolean(emergencyOrder));
 		hivemind.log('trade', roomName).debug('Could buy', resourceType, 'for', bestOrder.price, '- we want to spend at most', maxPrice);
 		if (bestOrder.price > maxPrice) return;
 
@@ -852,8 +848,9 @@ export default class TradeProcess extends Process {
 	/**
 	 * Gets the highest price we pay for filling a sell order.
 	 */
-	getMaxDealPrice(resourceType: TradeResource): number {
+	getMaxDealPrice(resourceType: TradeResource, isEmergency?: boolean): number {
 		const history = this.getPriceData(resourceType);
+		if (isEmergency) return history.average * maxEmergencyPriceFactor;
 		return history.average - Math.min(history.stdDev / 5, history.average * 0.1);
 	}
 
