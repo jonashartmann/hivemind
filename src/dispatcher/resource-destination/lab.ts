@@ -19,7 +19,8 @@ export default class LabDestination extends StructureDestination<LabDestinationT
 	}
 
 	getTasks(context: ResourceDestinationContext) {
-		if (this.room.isEvacuating()) return [];
+		// Only owned rooms have a boost manager, and only they work with labs.
+		if (!this.room.boostManager || this.room.isEvacuating()) return [];
 
 		// Not cached, so a new boost does not have to wait.
 		const boostOptions: LabDestinationTask[] = [];

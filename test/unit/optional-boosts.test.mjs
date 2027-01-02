@@ -142,6 +142,16 @@ for (const currentReaction of [undefined, ['H', 'O']]) {
 	});
 }
 
+test('a room without a boost manager, like one we do not own, gets no lab tasks', () => {
+	const {room} = setup({lab: makeLab({OH: 500})});
+	delete room.boostManager;
+	// A lost room keeps its lab memory.
+	Object.assign(room.memory, {canPerformReactions: true, currentReaction: ['H', 'O']});
+
+	assert.deepEqual(new LabSource(room).getTasks(context), []);
+	assert.deepEqual(new LabDestination(room).getTasks(context), []);
+});
+
 test('energy is accepted by a lab that holds a mineral', () => {
 	const {room} = setup({lab: makeLab({GH: 300})});
 	const creep = {memory: {}, store: {getUsedCapacity: () => 100}};
