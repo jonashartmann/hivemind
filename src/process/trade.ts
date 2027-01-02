@@ -1,6 +1,6 @@
 /* global RESOURCES_ALL RESOURCE_ENERGY RESOURCE_POWER OK RESOURCE_OPS
 ORDER_BUY ORDER_SELL PIXEL STORAGE_CAPACITY INTERSHARD_RESOURCES
-REACTION_TIME MARKET_FEE */
+REACTION_TIME MARKET_FEE LAB_REACTION_AMOUNT */
 
 import cache from 'utils/cache';
 import hivemind from 'hivemind';
@@ -29,6 +29,10 @@ const minReadyAmount = 1000;
 const maxFeeShare = 0.1;
 // Don't create sell orders smaller than this.
 const minSellOrderAmount = 100;
+// Buy reaction inputs for at most this many ticks of lab work.
+const inputSupplyTicks = 40_000;
+// Highest amount of a reaction input to stock per lab room.
+const maxInputPerRoom = 20_000;
 // Lookup for lab reaction recipes.
 const recipes = utilities.getReactionRecipes();
 
@@ -45,6 +49,19 @@ type ResourceStates = {
 	total: TotalResources;
 };
 
+type Stock = Partial<Record<ResourceConstant, number>>;
+
+type ReactionPurchase = {
+	input: ResourceConstant;
+	other: ResourceConstant;
+	product: ResourceConstant;
+	// Credits one unit of product is worth.
+	value: number;
+	// Amount of input the lab rooms can use.
+	capacity: number;
+	rooms: Record<string, RoomResourceState>;
+};
+
 function isIntershardResource(resourceType: TradeResource): resourceType is InterShardResourceConstant {
 	return (INTERSHARD_RESOURCES as string[]).includes(resourceType);
 }
@@ -56,6 +73,7 @@ export default class TradeProcess extends Process {
 	availableCredits: number;
 	dealtRooms: Set<string>;
 	hasCreatedSellOrder: boolean;
+	sellOffers = new Map<string, Order>();
 
 	/**
 	 * Buys and sells resources on the global market.
@@ -98,6 +116,7 @@ export default class TradeProcess extends Process {
 		this.manageOpsTradeOrders(resources);
 		this.manageCommodityTradeOrders(resources);
 		this.manageOverflowingTerminals(resources);
+		this.manageReactionPurchases(resources);
 
 		if (this.availableCredits > 0 && hivemind.settings.get('allowBuyingPixels')) {
 			// Try to buy pixels when price is low.
@@ -123,8 +142,6 @@ export default class TradeProcess extends Process {
 		const total = resources.total;
 		const maxStorage = total.rooms * STORAGE_CAPACITY / 20;
 		const highStorage = total.rooms * STORAGE_CAPACITY / 50;
-		const lowStorage = total.rooms * Math.min(STORAGE_CAPACITY / 100, 20_000);
-		const minStorage = total.rooms * Math.min(STORAGE_CAPACITY / 200, 10_000);
 
 		// Check for base resources we have too much of.
 		if ((total.resources[resourceType] || 0) > maxStorage) {
@@ -133,15 +150,6 @@ export default class TradeProcess extends Process {
 
 		if ((total.resources[resourceType] || 0) > highStorage) {
 			this.trySellResources(resourceType, resources.rooms, highStorage);
-		}
-
-		// Check for base resources we're missing.
-		if ((total.resources[resourceType] || 0) < lowStorage && this.availableCredits > 0) {
-			this.tryBuyResources(resourceType, resources.rooms);
-		}
-
-		if ((total.resources[resourceType] || 0) < minStorage && this.availableCredits > 0) {
-			this.instaBuyResources(resourceType, resources.rooms, true);
 		}
 	}
 
@@ -166,6 +174,235 @@ export default class TradeProcess extends Process {
 				this.trySellResources(resourceType, resources.rooms, minStorage);
 			}
 		}
+	}
+
+	/**
+	 * Buys reaction inputs, but only for products worth more than both inputs.
+	 */
+	manageReactionPurchases(resources: ResourceStates) {
+		const purchases = this.getReactionPurchases(resources);
+		const stock = {...resources.total.resources};
+		const ordered = this.cancelUselessBuyOrders(purchases, stock);
+		if (this.availableCredits <= 0) return;
+
+		// Do the purchases with the most profit per credit first.
+		const ranked: Array<{purchase: ReactionPurchase; profit: number}> = [];
+		for (const purchase of purchases) {
+			const profit = this.getProfitPerCredit(purchase, stock, ordered);
+			if (profit > 0) ranked.push({purchase, profit});
+		}
+
+		const handled = new Set<ResourceConstant>();
+		for (const {purchase} of ranked.sort((a, b) => b.profit - a.profit)) {
+			if (handled.has(purchase.input)) continue;
+
+			handled.add(purchase.input);
+			this.buyReactionInput(purchase, stock, ordered);
+		}
+	}
+
+	/**
+	 * Lists inputs of reactions that pay off at average prices.
+	 */
+	getReactionPurchases(resources: ResourceStates): ReactionPurchase[] {
+		const labManager = container.get('LabManager');
+		const purchases: ReactionPurchase[] = [];
+		_.each(recipes, (inputs: ResourceConstant[], product: ResourceConstant) => {
+			const rooms = Object.fromEntries(Object.entries(resources.rooms).filter(([roomName, state]) =>
+				state.canTrade && !state.isEvacuating
+					&& Game.rooms[roomName].memory.canPerformReactions
+					&& labManager.needsProduct(product, state.totalResources),
+			));
+			const capacity = _.sum(Object.keys(rooms), (roomName: string) => Math.min(
+				maxInputPerRoom,
+				Game.rooms[roomName].memory.labs.reactor.length * LAB_REACTION_AMOUNT * inputSupplyTicks / REACTION_TIME[product],
+			));
+			if (!capacity) return;
+
+			const value = this.getProductValue(product);
+			const [first, second] = inputs;
+			const firstPrice = this.getPriceData(first)?.average;
+			const secondPrice = this.getPriceData(second)?.average;
+			if (!firstPrice || !secondPrice || value <= firstPrice + secondPrice) return;
+
+			purchases.push(
+				{input: first, other: second, product, value, capacity, rooms},
+				{input: second, other: first, product, value, capacity, rooms},
+			);
+		});
+
+		return purchases;
+	}
+
+	/**
+	 * Gets what one unit of a reaction product is worth to us.
+	 */
+	getProductValue(product: ResourceConstant): number {
+		const history = this.getPriceData(product);
+		if (!history) return 0;
+
+		// Same time factor as in `calculateWorth()`.
+		return history.average * (1 - MARKET_FEE) / (1 + (0.001 * REACTION_TIME[product]));
+	}
+
+	/**
+	 * Checks whether buying one input of a reaction pays off.
+	 *
+	 * @param {number} price
+	 *   Credits we would pay per unit.
+	 * @param {number} cost
+	 *   Full cost per unit, including transfer energy.
+	 * @param {number} have
+	 *   Amount of this input we already own or have ordered.
+	 * @param {object} stock
+	 *   Resources in all terminal rooms.
+	 *
+	 * @return {object}
+	 *   The amount to buy and what the other input costs, or null.
+	 */
+	evaluatePurchase(
+		{other, value, capacity}: ReactionPurchase,
+		roomName: string,
+		price: number,
+		cost: number,
+		have: number,
+		stock: Stock,
+	): {amount: number; otherPrice: number; otherCost: number} | null {
+		const need = capacity - have;
+		if (need <= 0 || value <= cost) return null;
+
+		const surplus = (stock[other] || 0) - have;
+		// Only set if we have to buy more of the other input.
+		let otherPrice = 0;
+		let otherCost = this.getPriceData(other).average;
+		if (surplus < need) {
+			const offer = this.findBestSellOrder(other, roomName);
+			const offerCost = offer && this.getOfferCost(offer, roomName);
+			if (offer && offer.price <= this.getMaxDealPrice(other) && value > cost + offerCost) {
+				otherPrice = offer.price;
+				otherCost = offerCost;
+			}
+			else if (surplus <= 0) return null;
+		}
+
+		if (value <= cost + otherCost) return null;
+
+		// Leave enough credits to buy what is missing of the other input.
+		const usable = otherPrice
+			? Math.max(surplus, (this.availableCredits + (surplus * otherPrice)) / (price + otherPrice))
+			: surplus;
+		const amount = Math.floor(Math.min(need, usable, this.availableCredits / price));
+
+		return {amount, otherPrice, otherCost};
+	}
+
+	getOfferCost(order: Order, roomName: string): number {
+		return order.price + (Game.market.calcTransactionCost(1000, roomName, order.roomName) / 1000 * this.getEnergyPrice());
+	}
+
+	/**
+	 * Chooses the lab room to deliver a purchase to.
+	 */
+	getPurchaseRoom({input, rooms}: ReactionPurchase): string {
+		return this.getRoomLowestOn(input, Object.fromEntries(Object.entries(rooms).filter(([roomName]) => !this.dealtRooms.has(roomName))));
+	}
+
+	/**
+	 * Estimates the return of a purchase. 0 if there is nothing to buy.
+	 */
+	getProfitPerCredit(purchase: ReactionPurchase, stock: Stock, ordered: Stock): number {
+		const {input, value, capacity} = purchase;
+		const have = (stock[input] || 0) + (ordered[input] || 0);
+		if (have >= capacity) return 0;
+
+		const roomName = this.getPurchaseRoom(purchase);
+		if (!roomName) return 0;
+
+		const profit = (price: number, cost: number) => {
+			const result = this.evaluatePurchase(purchase, roomName, price, cost, have, stock);
+			return result?.amount > 0 ? (value - cost - result.otherCost) / (price + result.otherPrice) : 0;
+		};
+
+		const offer = this.findBestSellOrder(input, roomName);
+		if (offer && offer.price <= this.getMaxDealPrice(input)) {
+			const offerProfit = profit(offer.price, this.getOfferCost(offer, roomName));
+			if (offerProfit) return offerProfit;
+		}
+
+		// Otherwise we'd have to create a buy order.
+		const orderPrice = this.getMaxOrderPrice(input) * (1 + MARKET_FEE);
+		return profit(orderPrice, orderPrice);
+	}
+
+	/**
+	 * Buys a reaction input from a good offer, or else creates a buy order.
+	 */
+	buyReactionInput(purchase: ReactionPurchase, stock: Stock, ordered: Stock) {
+		const roomName = this.getPurchaseRoom(purchase);
+		if (!roomName) return;
+
+		const {input, product, value} = purchase;
+		const rooms = {[roomName]: purchase.rooms[roomName]};
+		const have = (stock[input] || 0) + (ordered[input] || 0);
+		const log = (amount: number, inputCost: number) => hivemind.log('trade', roomName).info('Purchase of', amount, input, 'to make', product, 'worth', value, 'per unit, inputs cost', inputCost);
+
+		const offer = this.findBestSellOrder(input, roomName);
+		if (offer && offer.price <= this.getMaxDealPrice(input)) {
+			const cost = this.getOfferCost(offer, roomName);
+			const result = this.evaluatePurchase(purchase, roomName, offer.price, cost, have, stock);
+			if (result) {
+				const amount = this.instaBuyResources(input, rooms, false, result.amount);
+				if (amount) {
+					stock[input] = (stock[input] || 0) + amount;
+					log(amount, cost + result.otherCost);
+				}
+
+				return;
+			}
+		}
+
+		let inputCost: number;
+		const order = this.tryBuyResources(input, rooms, false, offerPrice => {
+			// We pay the market fee, the seller pays for the transfer.
+			const price = offerPrice * (1 + MARKET_FEE);
+			const result = this.evaluatePurchase(purchase, roomName, price, price, have, stock);
+			if (!result) return 0;
+
+			inputCost = price + result.otherCost;
+			return result.amount;
+		});
+		if (!order) return;
+
+		this.availableCredits -= order.amount * order.price * (1 + MARKET_FEE);
+		ordered[input] = (ordered[input] || 0) + order.amount;
+		log(order.amount, inputCost);
+	}
+
+	/**
+	 * Cancels buy orders for reaction inputs that no longer pay off.
+	 *
+	 * @return {object}
+	 *   Amounts still to be delivered by the remaining orders.
+	 */
+	cancelUselessBuyOrders(purchases: ReactionPurchase[], stock: Stock): Stock {
+		const ordered: Stock = {};
+		_.each(Game.market.orders, order => {
+			const input = order.resourceType as ResourceConstant;
+			if (order.type !== ORDER_BUY || !_.some(recipes, (inputs: ResourceConstant[]) => inputs.includes(input))) return;
+
+			const price = order.price * (1 + MARKET_FEE);
+			const isUseful = purchases.some(purchase => purchase.input === input
+				&& this.evaluatePurchase(purchase, order.roomName, price, price, stock[input] || 0, stock));
+			if (isUseful) {
+				ordered[input] = (ordered[input] || 0) + order.remainingAmount;
+				return;
+			}
+
+			hivemind.log('trade', order.roomName).info('Cancelling buy order for', order.remainingAmount, input, 'at', order.price, '- no reaction pays for it');
+			Game.market.cancelOrder(order.id);
+		});
+
+		return ordered;
 	}
 
 	manageEnergyTradeOrders(resources: ResourceStates) {
@@ -386,17 +623,12 @@ export default class TradeProcess extends Process {
 			return;
 		}
 
-		const limitByEnergy = (units: number, energy: number) => {
-			const cost = getCost(units);
-			return cost > energy ? Math.floor(units * Math.max(0, energy) / cost) : units;
-		};
-
 		const wanted = Math.floor(Math.min(this.getMaxOrderAmount(resourceType), bestOrder.amount, this.getSpareAmount(room, resourceType), total - keep));
-		const amount = limitByEnergy(wanted, this.getSpareEnergy(room));
+		const amount = this.limitByEnergy(wanted, this.getSpareEnergy(room), roomName, bestOrder.roomName);
 		if (amount <= 0) return;
 
 		const stored = room.terminal.store[resourceType] || 0;
-		const ready = limitByEnergy(Math.min(amount, stored), room.terminal.store[RESOURCE_ENERGY] || 0);
+		const ready = this.limitByEnergy(Math.min(amount, stored), room.terminal.store[RESOURCE_ENERGY] || 0, roomName, bestOrder.roomName);
 		if (ready < Math.min(minReadyAmount, amount)) {
 			if (room.memory.fillTerminal) {
 				hivemind.log('trade', roomName).info('Busy, can\'t prepare selling', amount, resourceType);
@@ -417,6 +649,14 @@ export default class TradeProcess extends Process {
 		this.deal(bestOrder, ready, roomName);
 	}
 
+	/**
+	 * Reduces an amount so that sending it costs no more than the given energy.
+	 */
+	limitByEnergy(amount: number, energy: number, from: string, to: string): number {
+		const cost = Game.market.calcTransactionCost(amount, from, to);
+		return cost > energy ? Math.floor(amount * Math.max(0, energy) / cost) : amount;
+	}
+
 	deal(order: Order, amount: number, roomName: string): boolean {
 		const result = Game.market.deal(order.id, amount, roomName);
 		if (result !== OK) {
@@ -435,8 +675,15 @@ export default class TradeProcess extends Process {
 	 *   The type of resource to trade.
 	 * @param {object} rooms
 	 *   Resource states for rooms to check, keyed by room name.
+	 * @param {boolean} force
+	 *   If set, buy at any price.
+	 * @param {number} maxAmount
+	 *   Highest amount to buy.
+	 *
+	 * @return {number}
+	 *   The amount bought, if any.
 	 */
-	instaBuyResources(resourceType: TradeResource, rooms?: Record<string, RoomResourceState>, force?: boolean) {
+	instaBuyResources(resourceType: TradeResource, rooms?: Record<string, RoomResourceState>, force?: boolean, maxAmount = Number.POSITIVE_INFINITY): number | undefined {
 		// Find room with lowest amount of this resource.
 		const roomName = isIntershardResource(resourceType) ? null : this.getRoomLowestOn(resourceType, rooms);
 		if (!roomName && !isIntershardResource(resourceType)) return;
@@ -450,18 +697,21 @@ export default class TradeProcess extends Process {
 		const history = this.getPriceData(resourceType);
 		if (!history) return;
 
-		const maxPrice = history.average - Math.min(history.stdDev / 5, history.average * 0.1);
+		const maxPrice = this.getMaxDealPrice(resourceType);
 		hivemind.log('trade', roomName).debug('Could buy', resourceType, 'for', bestOrder.price, '- we want to spend at most', maxPrice);
 		if (bestOrder.price > maxPrice && !force) return;
 
 		const affordable = Math.floor(this.availableCredits / bestOrder.price);
-		let amount = Math.min(force ? 10_000 : this.getMaxOrderAmount(resourceType), bestOrder.amount, affordable);
+		let amount = Math.min(force ? 10_000 : this.getMaxOrderAmount(resourceType), bestOrder.amount, affordable, maxAmount);
 		if (amount <= 0) return;
 
 		if (isIntershardResource(resourceType)) {
 			hivemind.log('trade', roomName).info('Buying', amount, resourceType, 'from', bestOrder.roomName, 'for', bestOrder.price, 'credits each.');
 		}
 		else {
+			if (!force) amount = this.limitByEnergy(amount, this.getSpareEnergy(room), roomName, bestOrder.roomName);
+			if (amount <= 0) return;
+
 			let transactionCost = Game.market.calcTransactionCost(amount, roomName, bestOrder.roomName);
 
 			if (transactionCost > room.terminal.store.energy) {
@@ -484,7 +734,26 @@ export default class TradeProcess extends Process {
 		}
 
 		// Credits only change next tick, so we keep track of what we spent.
-		if (this.deal(bestOrder, amount, roomName)) this.availableCredits -= amount * bestOrder.price;
+		if (!this.deal(bestOrder, amount, roomName)) return;
+
+		this.availableCredits -= amount * bestOrder.price;
+		return amount;
+	}
+
+	/**
+	 * Gets the highest price we pay for filling a sell order.
+	 */
+	getMaxDealPrice(resourceType: TradeResource): number {
+		const history = this.getPriceData(resourceType);
+		return history.average - Math.min(history.stdDev / 5, history.average * 0.1);
+	}
+
+	/**
+	 * Gets the highest price we offer in a buy order.
+	 */
+	getMaxOrderPrice(resourceType: TradeResource): number {
+		const history = this.getPriceData(resourceType);
+		return history.average - Math.min(history.stdDev / 2, history.average * 0.2);
 	}
 
 	/**
@@ -496,8 +765,18 @@ export default class TradeProcess extends Process {
 	 *   Resource states for rooms to check, keyed by room name.
 	 * @param {boolean} ignoreOtherRooms
 	 *   If set, only check agains orders from rooms given by `rooms` parameter.
+	 * @param {function} getLimit
+	 *   Gets the highest amount to order at the offered price.
+	 *
+	 * @return {object}
+	 *   Amount and price of the created order, if any.
 	 */
-	tryBuyResources(resourceType: TradeResource, rooms?: Record<string, RoomResourceState>, ignoreOtherRooms?: boolean) {
+	tryBuyResources(
+		resourceType: TradeResource,
+		rooms?: Record<string, RoomResourceState>,
+		ignoreOtherRooms?: boolean,
+		getLimit?: (price: number) => number,
+	): {amount: number; price: number} | undefined {
 		if (!hivemind.settings.get('enableCreatingTradeOrders')) return;
 
 		if (_.some(Game.market.orders, order => {
@@ -523,7 +802,7 @@ export default class TradeProcess extends Process {
 		const history = this.getPriceData(resourceType);
 		if (!history) return;
 
-		const maxPrice = history.average - Math.min(history.stdDev / 2, history.average * 0.2);
+		const maxPrice = this.getMaxOrderPrice(resourceType);
 		let offerPrice = maxPrice;
 		if (bestBuyOrder) {
 			// Adapt to the current buy price, if it's to our benefit.
@@ -541,7 +820,8 @@ export default class TradeProcess extends Process {
 
 		if (offerPrice < minTradeValue) offerPrice = minTradeValue;
 
-		const amount = this.getMaxOrderAmount(resourceType);
+		const amount = Math.min(this.getMaxOrderAmount(resourceType), getLimit ? getLimit(offerPrice) : Number.POSITIVE_INFINITY);
+		if (amount <= 0) return;
 
 		// Make sure we have enough credits to actually buy this.
 		if (this.availableCredits < amount * offerPrice) return;
@@ -557,7 +837,10 @@ export default class TradeProcess extends Process {
 		});
 		if (result !== OK) {
 			hivemind.log('trade', roomName).error('Could not create buy order:', result);
+			return;
 		}
+
+		return {amount, price: offerPrice};
 	}
 
 	/**
@@ -762,6 +1045,13 @@ export default class TradeProcess extends Process {
 	 *   The order as returned from Game.market.
 	 */
 	findBestSellOrder(resourceType: TradeResource, roomName: string): Order {
+		// Only look up offers once per run.
+		const key = resourceType + ':' + roomName;
+		if (!this.sellOffers.has(key)) this.sellOffers.set(key, this.searchSellOrder(resourceType, roomName));
+		return this.sellOffers.get(key);
+	}
+
+	searchSellOrder(resourceType: TradeResource, roomName: string): Order {
 		// Find best deal for buying this resource.
 		const orders = Game.market.getAllOrders({type: ORDER_SELL, resourceType});
 

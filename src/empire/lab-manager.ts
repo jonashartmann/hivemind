@@ -1,4 +1,12 @@
 export default class LabManager {
+	/**
+	 * Checks if labs should make more of a product.
+	 */
+	public needsProduct(product: string, resources: Partial<Record<ResourceConstant, number>>): boolean {
+		// Don't produce too many T1 boosts. Anything else is unlimited.
+		return product.length !== 2 || (resources[product] || 0) <= 10_000;
+	}
+
 	public getReactionFor(room: Room): [ResourceConstant, ResourceConstant] | null {
 		const roomData = room.getResourceState();
 		if (!roomData) return null;
@@ -13,8 +21,7 @@ export default class LabManager {
 				const amount2 = roomData.totalResources[resourceType2] || 0;
 				const resultAmount = roomData.totalResources[targetType] || 0;
 
-				// Don't produce too many T1 boosts. Anything else is unlimited.
-				if (resultAmount > 10_000 && targetType.length === 2) return;
+				if (!this.needsProduct(targetType, roomData.totalResources)) return;
 				if (amount2 <= 0) return;
 
 				// Also prioritize reactions whose product we don't have much of.
