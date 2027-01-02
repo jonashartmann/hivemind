@@ -13,8 +13,20 @@ import container from 'utils/container';
 
 // Minimum value for a trade. Would be cool if this was a game constant.
 const minTradeValue = 0.001;
-// Amount of credits to keep in reserve for creating orders.
-const creditReserve = 10_000;
+// Lowest amount of credits to keep in reserve.
+const minCreditReserve = 10_000;
+// Sales of this many ticks count as income.
+const incomeTicks = 10_000;
+// Share of our income we keep in reserve, and the highest reserve in energy.
+const reserveShare = 0.5;
+const maxReserveEnergy = 10_000;
+// Energy a room under attack should have.
+const emergencyEnergy = 30_000;
+// Highest amount to buy in a single emergency deal.
+const maxEmergencyAmount = 10_000;
+// Highest price we pay in an emergency, relative to the average.
+const maxEmergencyPriceFactor = 3;
+const energyPerBattery = 10;
 // With this many credits we don't need to sell below the usual price.
 const comfortableCredits = 100_000;
 // Lowest price we ever accept for a deal, relative to the average.
@@ -86,11 +98,39 @@ export default class TradeProcess extends Process {
 
 		this.removeOldTrades();
 
-		this.availableCredits = Math.max(0, Game.market.credits - creditReserve);
+		const income = this.getTradeIncome();
+		const reserve = this.getCreditReserve(income);
+		const promised = this.getPromisedCredits();
+		hivemind.log('trade').debug('Credit reserve', reserve, '- income', income, '- promised to buy orders', promised);
+		this.availableCredits = Math.max(0, Game.market.credits - reserve - promised);
 		this.dealtRooms = new Set();
 		this.hasCreatedSellOrder = false;
 		this.stopUnaffordableEnergyPreparation();
 		this.manageTradeOrders();
+	}
+
+	/**
+	 * Gets the credits we recently earned by trading.
+	 */
+	getTradeIncome(): number {
+		// Transfers between our own rooms have no order.
+		const sales = _.filter(Game.market.outgoingTransactions, transaction => transaction.order && Game.time - transaction.time <= incomeTicks);
+		return _.sum(sales, (transaction: Transaction) => transaction.amount * transaction.order.price);
+	}
+
+	/**
+	 * Gets the credits we don't spend on normal purchases.
+	 */
+	getCreditReserve(income: number): number {
+		return Math.max(minCreditReserve, Math.min(income * reserveShare, maxReserveEnergy * this.getEnergyPrice()));
+	}
+
+	/**
+	 * Gets the credits our open buy orders are still going to take.
+	 */
+	getPromisedCredits(): number {
+		const orders = _.filter(Game.market.orders, order => order.type === ORDER_BUY && !this.isOutdatedOrder(order));
+		return _.sum(orders, (order: Order) => order.remainingAmount * order.price);
 	}
 
 	/**
@@ -110,6 +150,7 @@ export default class TradeProcess extends Process {
 
 	manageTradeOrders() {
 		const resources = this.getRoomResourceStates();
+		this.manageEmergencyPurchases(resources);
 		this.manageLabResourceTradeOrders(resources);
 		this.manageEnergyTradeOrders(resources);
 		this.managePowerTradeOrders(resources);
@@ -123,6 +164,73 @@ export default class TradeProcess extends Process {
 			this.tryBuyResources(PIXEL);
 			this.instaBuyResources(PIXEL);
 		}
+	}
+
+	/**
+	 * Buys energy for rooms under attack so we can hold out longer.
+	 *
+	 * While any room is under attack, nothing else is bought.
+	 */
+	manageEmergencyPurchases(resources: ResourceStates) {
+		const attacked = Object.entries(resources.rooms).filter(([roomName, state]) =>
+			state.canTrade && !state.isEvacuating && Game.rooms[roomName].defense.getEnemyStrength() >= ENEMY_STRENGTH_NORMAL,
+		);
+		if (attacked.length === 0) return;
+
+		// Emergencies may use all credits, even reserved and promised ones.
+		this.availableCredits = Game.market.credits;
+		for (const [roomName, state] of attacked) this.buyEmergencyEnergy(roomName, state);
+		this.availableCredits = 0;
+	}
+
+	buyEmergencyEnergy(roomName: string, state: RoomResourceState) {
+		const room = Game.rooms[roomName];
+		const hasFactory = room.factory?.isOperational();
+		const batteries = hasFactory ? room.getCurrentResourceAmount(RESOURCE_BATTERY) : 0;
+		const missing = emergencyEnergy - room.getStoredEnergy() - (batteries * energyPerBattery);
+		if (missing <= 0) return;
+
+		const order = this.findEmergencyOffer(roomName, hasFactory ? [RESOURCE_ENERGY, RESOURCE_BATTERY] : [RESOURCE_ENERGY]);
+		if (!order) return;
+
+		const resourceType = order.resourceType as ResourceConstant;
+		const amount = Math.ceil(missing / (resourceType === RESOURCE_BATTERY ? energyPerBattery : 1));
+		this.instaBuyResources(resourceType, {[roomName]: state}, amount, order);
+	}
+
+	/**
+	 * Finds the offer with the lowest price per energy that is left after the
+	 * transfer, within the emergency price limit.
+	 */
+	findEmergencyOffer(roomName: string, resourceTypes: ResourceConstant[]): Order {
+		let bestCost = Number.POSITIVE_INFINITY;
+		let bestOrder: Order;
+		for (const resourceType of resourceTypes) {
+			if (!this.getPriceData(resourceType)) continue;
+
+			const maxPrice = this.getMaxEmergencyPrice(resourceType);
+			const energy = resourceType === RESOURCE_BATTERY ? energyPerBattery : 1;
+			for (const order of Game.market.getAllOrders({type: ORDER_SELL, resourceType})) {
+				if (order.amount < 100 || order.price > maxPrice) continue;
+
+				const transferCost = Game.market.calcTransactionCost(1000, roomName, order.roomName);
+				// Don't lose more than half of the energy we buy.
+				if (resourceType === RESOURCE_ENERGY && transferCost > 500) continue;
+
+				const cost = 1000 * order.price / ((1000 * energy) - transferCost);
+				// Connection is checked last, there can be thousands of orders.
+				if (cost >= bestCost || !roomsHaveTerminalConnection(roomName, order.roomName)) continue;
+
+				bestCost = cost;
+				bestOrder = order;
+			}
+		}
+
+		return bestOrder;
+	}
+
+	getMaxEmergencyPrice(resourceType: TradeResource): number {
+		return this.getPriceData(resourceType).average * maxEmergencyPriceFactor;
 	}
 
 	manageLabResourceTradeOrders(resources: ResourceStates) {
@@ -362,7 +470,7 @@ export default class TradeProcess extends Process {
 			const cost = this.getOfferCost(offer, roomName);
 			const result = this.evaluatePurchase(purchase, {roomName, price: offer.price, cost, have}, stock);
 			if (result) {
-				const amount = this.instaBuyResources(input, rooms, false, result.amount);
+				const amount = this.instaBuyResources(input, rooms, result.amount);
 				if (amount) {
 					stock[input] = (stock[input] || 0) + amount;
 					log(amount, cost + result.otherCost);
@@ -419,19 +527,7 @@ export default class TradeProcess extends Process {
 
 	manageEnergyTradeOrders(resources: ResourceStates) {
 		if (this.availableCredits > 0 && hivemind.settings.get('allowBuyingEnergy')) {
-			// Buy energy for rooms under attack so we can hold out longer.
-			for (const room of Game.myRooms) {
-				if (room.getEffectiveAvailableEnergy() < 30_000 && room.defense.getEnemyStrength() >= ENEMY_STRENGTH_NORMAL) {
-					if (room.factory && room.terminal.store.getUsedCapacity(RESOURCE_ENERGY) > 500) {
-						this.instaBuyResources(RESOURCE_BATTERY, {[room.name]: resources.rooms[room.name]}, true);
-					}
-					else {
-						this.instaBuyResources(RESOURCE_ENERGY, {[room.name]: resources.rooms[room.name]}, true);
-					}
-				}
-			}
-
-			// Also try to cheaply buy some energy for rooms that are low on it.
+			// Try to cheaply buy some energy for rooms that are low on it.
 			_.each(resources.rooms, (roomState, roomName) => {
 				if (!roomState.canTrade) return;
 				if (roomState.isEvacuating) return;
@@ -687,15 +783,15 @@ export default class TradeProcess extends Process {
 	 *   The type of resource to trade.
 	 * @param {object} rooms
 	 *   Resource states for rooms to check, keyed by room name.
-	 * @param {boolean} force
-	 *   If set, buy at any price.
 	 * @param {number} maxAmount
 	 *   Highest amount to buy.
+	 * @param {object} emergencyOrder
+	 *   Offer to use for a room under attack, allowing a higher price.
 	 *
 	 * @return {number}
 	 *   The amount bought, if any.
 	 */
-	instaBuyResources(resourceType: TradeResource, rooms?: Record<string, RoomResourceState>, force?: boolean, maxAmount = Number.POSITIVE_INFINITY): number | void {
+	instaBuyResources(resourceType: TradeResource, rooms?: Record<string, RoomResourceState>, maxAmount = Number.POSITIVE_INFINITY, emergencyOrder?: Order): number | void {
 		// Find room with lowest amount of this resource.
 		const roomName = isIntershardResource(resourceType) ? null : this.getRoomLowestOn(resourceType, rooms);
 		if (!roomName && !isIntershardResource(resourceType)) return;
@@ -703,25 +799,26 @@ export default class TradeProcess extends Process {
 
 		const room = Game.rooms[roomName];
 
-		const bestOrder = this.getSellOffer(resourceType, roomName);
+		const bestOrder = emergencyOrder || this.getSellOffer(resourceType, roomName);
 		if (!bestOrder) return;
 
 		const history = this.getPriceData(resourceType);
 		if (!history) return;
 
-		const maxPrice = this.getMaxDealPrice(resourceType);
+		const maxPrice = emergencyOrder ? this.getMaxEmergencyPrice(resourceType) : this.getMaxDealPrice(resourceType);
 		hivemind.log('trade', roomName).debug('Could buy', resourceType, 'for', bestOrder.price, '- we want to spend at most', maxPrice);
-		if (bestOrder.price > maxPrice && !force) return;
+		if (bestOrder.price > maxPrice) return;
 
 		const affordable = Math.floor(this.availableCredits / bestOrder.price);
-		let amount = Math.min(force ? 10_000 : this.getMaxOrderAmount(resourceType), bestOrder.amount, affordable, maxAmount);
+		let amount = Math.min(emergencyOrder ? maxEmergencyAmount : this.getMaxOrderAmount(resourceType), bestOrder.amount, affordable, maxAmount);
 		if (amount <= 0) return;
 
+		const action = emergencyOrder ? 'Emergency: Buying' : 'Buying';
 		if (isIntershardResource(resourceType)) {
-			hivemind.log('trade', roomName).info('Buying', amount, resourceType, 'from', bestOrder.roomName, 'for', bestOrder.price, 'credits each.');
+			hivemind.log('trade', roomName).info(action, amount, resourceType, 'from', bestOrder.roomName, 'for', bestOrder.price, 'credits each.');
 		}
 		else {
-			if (!force) amount = this.limitByEnergy(amount, this.getSpareEnergy(room), roomName, bestOrder.roomName);
+			if (!emergencyOrder) amount = this.limitByEnergy(amount, this.getSpareEnergy(room), roomName, bestOrder.roomName);
 			if (amount <= 0) return;
 
 			let transactionCost = Game.market.calcTransactionCost(amount, roomName, bestOrder.roomName);
@@ -735,14 +832,14 @@ export default class TradeProcess extends Process {
 					hivemind.log('trade', roomName).info('Preparing', transactionCost, 'energy for buying', amount, resourceType, 'from', bestOrder.roomName, 'at', bestOrder.price, 'credits each');
 				}
 
-				if (force) {
-					amount = Math.floor(amount * room.terminal.store.energy / transactionCost);
-					transactionCost = Game.market.calcTransactionCost(amount, roomName, bestOrder.roomName);
-				}
-				else return;
+				if (!emergencyOrder) return;
+
+				amount = Math.floor(amount * room.terminal.store.energy / transactionCost);
+				if (amount <= 0) return;
+				transactionCost = Game.market.calcTransactionCost(amount, roomName, bestOrder.roomName);
 			}
 
-			hivemind.log('trade', roomName).info('Buying', amount, resourceType, 'from', bestOrder.roomName, 'for', bestOrder.price, 'credits each, costing', transactionCost, 'energy.');
+			hivemind.log('trade', roomName).info(action, amount, resourceType, 'from', bestOrder.roomName, 'for', bestOrder.price, 'credits each, costing', transactionCost, 'energy.');
 		}
 
 		// Credits only change next tick, so we keep track of what we spent.
@@ -1088,12 +1185,16 @@ export default class TradeProcess extends Process {
 		_.each(Game.market.orders, order => {
 			const age = Game.time - order.created;
 
-			if (age > 100_000 || order.remainingAmount === 0) {
+			if (this.isOutdatedOrder(order)) {
 				// Nobody seems to be buying or selling this order, cancel it.
 				hivemind.log('trade', order.roomName).debug('Cancelling old trade', order.type + 'ing', order.remainingAmount, order.resourceType, 'for', order.price, 'each after', age, 'ticks.');
 				Game.market.cancelOrder(order.id);
 			}
 		});
+	}
+
+	isOutdatedOrder(order: Order): boolean {
+		return Game.time - order.created > 100_000 || order.remainingAmount === 0;
 	}
 
 	/**
