@@ -25,14 +25,14 @@ export default class LabSource extends StructureSource<LabSourceTask> {
 		const boostOptions: LabSourceTask[] = [];
 		this.addBoostLabOptions(boostOptions, context);
 
-		return boostOptions.concat(this.cacheEmptyTaskListFor(context.resourceType || '', 25, () => {
+		return [...boostOptions, ...this.cacheEmptyTaskListFor(context.resourceType || '', 25, () => {
 			const options: LabSourceTask[] = [];
 
 			this.addLabResourceOptions(options, context);
 			this.addLabEvacuationOptions(options, context);
 
 			return options;
-		}));
+		})];
 	}
 
 	/**

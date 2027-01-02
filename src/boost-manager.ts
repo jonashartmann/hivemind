@@ -3,7 +3,7 @@ import {ENEMY_STRENGTH_NORMAL} from 'room-defense';
 
 // Roles that work in their own room and neither fight nor repair, so they also
 // do their job without a boost. The only boosted harvesters are mineral harvesters.
-const OPTIONAL_BOOST_ROLES = ['upgrader', 'harvester'];
+const OPTIONAL_BOOST_ROLES = new Set(['upgrader', 'harvester']);
 
 // Age up to which a creep with an optional boost waits for its lab to be ready.
 const OPTIONAL_BOOST_MAX_AGE = 100;
@@ -246,7 +246,7 @@ export default class BoostManager {
 	}
 
 	private isOptionalCreep(creepName: string): boolean {
-		return OPTIONAL_BOOST_ROLES.includes(Game.creeps[creepName]?.memory.role);
+		return OPTIONAL_BOOST_ROLES.has(Game.creeps[creepName]?.memory.role);
 	}
 
 	private isLabReady(lab: StructureLab, resourceType: ResourceConstant, parts: number): boolean {
@@ -265,8 +265,7 @@ export default class BoostManager {
 	 */
 	private cancelHopelessBoosts(creep: Creep) {
 		const isLate = CREEP_LIFE_TIME - creep.ticksToLive > OPTIONAL_BOOST_MAX_AGE;
-		let resourceType: ResourceConstant;
-		for (resourceType in this.memory.creeps[creep.name]) {
+		for (const resourceType of _.keys(this.memory.creeps[creep.name]) as ResourceConstant[]) {
 			const parts = this.memory.creeps[creep.name][resourceType];
 			const lab = this.getLabReservedFor(resourceType);
 
@@ -279,9 +278,9 @@ export default class BoostManager {
 	}
 
 	private isMineralAvailable(lab: StructureLab, resourceType: ResourceConstant, parts: number): boolean {
-		const amount = this.room.getCurrentResourceAmount(resourceType)
-			+ (lab.store.getUsedCapacity(resourceType) || 0)
-			+ _.sum(this.room.creepsByRole.helper, (helper: Creep) => helper.store.getUsedCapacity(resourceType));
+		const amount = Number(this.room.getCurrentResourceAmount(resourceType))
+			+ Number(lab.store.getUsedCapacity(resourceType))
+			+ Number(_.sum(this.room.creepsByRole.helper, (helper: Creep) => helper.store.getUsedCapacity(resourceType)));
 
 		return amount >= parts * LAB_BOOST_MINERAL;
 	}
@@ -298,8 +297,7 @@ export default class BoostManager {
 	}
 
 	private cancelBoosts(creepName: string) {
-		let resourceType: ResourceConstant;
-		for (resourceType in this.memory.creeps[creepName]) {
+		for (const resourceType of _.keys(this.memory.creeps[creepName]) as ResourceConstant[]) {
 			this.removeBoost(creepName, resourceType);
 		}
 	}
@@ -308,8 +306,10 @@ export default class BoostManager {
 	 * Forgets a creep's boost and releases the lab if nobody else needs it.
 	 */
 	private removeBoost(creepName: string, resourceType: ResourceConstant) {
+		// eslint-disable-next-line @typescript-eslint/no-dynamic-delete
 		delete this.memory.creeps[creepName][resourceType];
 		if (_.keys(this.memory.creeps[creepName]).length === 0) {
+			// eslint-disable-next-line @typescript-eslint/no-dynamic-delete
 			delete this.memory.creeps[creepName];
 		}
 

@@ -26,39 +26,40 @@ export default class LabDestination extends StructureDestination<LabDestinationT
 		this.addBoostTasks(boostOptions, context);
 		if (!this.room.memory.currentReaction) return boostOptions;
 
-		return boostOptions.concat(this.cacheEmptyTaskListFor(context.resourceType || '', 25, () => {
+		return [...boostOptions, ...this.cacheEmptyTaskListFor(context.resourceType || '', 25, () => {
 			const options: LabDestinationTask[] = [];
 
 			this.addLabTask(this.room.memory.currentReaction[0], this.room.memory.labs.source1, options, context);
 			this.addLabTask(this.room.memory.currentReaction[1], this.room.memory.labs.source2, options, context);
 
 			return options;
-		}));
+		})];
 	}
 
 	addBoostTasks(options: LabDestinationTask[], context: ResourceDestinationContext) {
 		const boostManager = this.room.boostManager;
 		for (const lab of boostManager.getTransporterBoostLabs()) {
-			this.addBoostTask(options, lab, boostManager.getRequiredBoostType(lab.id), boostManager.getRequiredBoostAmount(lab.id), context);
-			this.addBoostTask(options, lab, RESOURCE_ENERGY, boostManager.getRequiredEnergyAmount(lab.id), context);
+			const required: Array<[ResourceConstant, number]> = [
+				[boostManager.getRequiredBoostType(lab.id), boostManager.getRequiredBoostAmount(lab.id)],
+				[RESOURCE_ENERGY, boostManager.getRequiredEnergyAmount(lab.id)],
+			];
+			for (const [resourceType, requiredAmount] of required) {
+				if (context.resourceType && resourceType !== context.resourceType) continue;
+
+				const amount = requiredAmount - (lab.store.getUsedCapacity(resourceType) || 0);
+				if (amount <= 0) continue;
+
+				options.push({
+					// Same as an empty source lab, so filling spawns still goes first.
+					priority: 4,
+					weight: 1,
+					type: this.getType(),
+					target: lab.id,
+					resourceType,
+					amount,
+				});
+			}
 		}
-	}
-
-	addBoostTask(options: LabDestinationTask[], lab: StructureLab, resourceType: ResourceConstant, requiredAmount: number, context: ResourceDestinationContext) {
-		if (context.resourceType && resourceType !== context.resourceType) return;
-
-		const amount = requiredAmount - (lab.store.getUsedCapacity(resourceType) || 0);
-		if (amount <= 0) return;
-
-		options.push({
-			// Same as an empty source lab, so filling spawns still goes first.
-			priority: 4,
-			weight: 1,
-			type: this.getType(),
-			target: lab.id,
-			resourceType,
-			amount,
-		});
 	}
 
 	addLabTask(resourceType: ResourceConstant, labId: Id<StructureLab>, options: LabDestinationTask[], context: ResourceDestinationContext) {
